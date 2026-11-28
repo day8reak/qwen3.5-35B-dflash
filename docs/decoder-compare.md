@@ -152,6 +152,18 @@ bash targets/cpro/scripts/decoder_golden.sh --mode 40 --phase prefill --cpu-vali
 
 如旧版已生成完整 CPU 结果，且权重和运行环境自当时起一致，可用 `--cache-existing-golden --cpu-valid64-from "$old_attempt/inputs/inputs.json"` 归档。归档清单会注明权重版本信息是在归档时记录的。
 
+#### 从这次 CPU prefill 继续生成 16 个 token
+
+在 78 上使用同一个 `AI_RUN_DIR` 和 CPU 权重配置运行：
+
+```bash
+bash targets/cpro/scripts/decoder_golden.sh --mode 40 --phase decode --cpu-valid64
+```
+
+脚本从前面完成的本地 valid64 CPU golden 读取位置 63 的 logits，取贪心 top-1 作为第一个生成 token。它用该 token 和 prefill 保存的 40 层缓存做第一次 T1 decode。第一次写入位置 64，full attention 可见长度为 65；后续每步接上一步的 top-1 和更新后的缓存。总计最多 16 个新 token（prefill 给出 1 个，decode 最多给出 15 个），遇到 EOS 提前结束。若有多个相符的 prefill 版本，用 `--cpu-decode-from "$prefill_manifest"` 替换 `--cpu-valid64`，传入上次 prefill 打印的 `manifest.json`。
+
+终端打印每步的 token ID 和累计文本。可复用的结果保存在 `$AI_RUN_DIR/target/golden/40-decode-t1/valid64-cpu/<版本>/manifest.json`。清单记录来源 prefill、生成 ID、整段文本和停止原因。每个 `position-*` 目录保存该步 logits、按 L00–L39 排列的 hidden states，以及 10 个 full attention 层在当前逻辑位置新写入的 K/V 行，层号顺序见 `kv_layers`。同样的 prefill 和 decode 实现重跑时会打印 `REUSED`。
+
 ### 用相同的算子配置跑 40 层单块 prefill
 
 78 端按当前 prompt 准备 40 层 CPU、310P golden，导出一张 L0–L39 的 T64 AIR。三端走 wrapper 的 token ID 查表分支。QLinear 的 W4 权重 scale 和共享专家门控沿用已验证的 FP16 设置，GDN 的 `out_proj` 直接送入残差加法。
