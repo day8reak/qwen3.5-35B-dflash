@@ -67,6 +67,7 @@ plan        Print the layers, sequence length and number of OMCs without running
                       Defaults to Conv2D and works with any patched activation selection.
 --recovery  Reuse verified completed OMC outputs in layerwise mode when resuming on the same board.
 --cpu-valid64  With golden --mode 40, generate local valid64 prefill or continue its cached logits and states in decode.
+--from-valid64-prefill  With --mode 4 --phase decode, compare CPU and CPro at position 64 on the same CPU prefill caches.
 --cpu-decode-from PREFILL_MANIFEST  With golden --mode 40 --phase decode, select a specific CPU valid64 prefill.
 --cpu-valid64-from INPUTS_JSON  With golden --mode 40 --phase prefill, use the successful CPro
              valid64 input (local path or the configured omc host) to generate only the CPU reference.

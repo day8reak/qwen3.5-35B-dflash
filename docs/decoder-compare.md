@@ -164,6 +164,21 @@ bash targets/cpro/scripts/decoder_golden.sh --mode 40 --phase decode --cpu-valid
 
 终端打印每步的 token ID 和累计文本。可复用的结果保存在 `$AI_RUN_DIR/target/golden/40-decode-t1/valid64-cpu/<版本>/manifest.json`。清单记录来源 prefill、生成 ID、整段文本和停止原因。每个 `position-*` 目录保存该步 logits、按 L00–L39 排列的 hidden states，以及 10 个 full attention 层在当前逻辑位置新写入的 K/V 行，层号顺序见 `kv_layers`。同样的 prefill 和 decode 实现重跑时会打印 `REUSED`。
 
+#### 四层 decode 复用同一份 valid64 prefill 缓存
+
+78 上读取已完成的 40 层 CPU valid64 golden，以位置 63 的 logits top-1 作输入 token。CPU 和 CPro 从同一 token ID 查表，并读取同一份 L0–L2 ConvState、recurrent state 和 L3 K/V。输入清单记录来源 prefill 及八个状态的文件信息。首次 decode 写入位置 64，GDR 的有效长度为 1，attention 可见位置 0–64。CPro 沿用已对齐的 prefill 源码设置，包括显式 ConvState 切片、分组 Conv2D、RoPE 提精度以及 FP16 的 W4 scale 和 shared gate。
+
+```bash
+# 78，CPU golden 和 AIR
+bash targets/cpro/scripts/decoder_prepare.sh --mode 4 --phase decode --from-valid64-prefill
+
+# 35，接收 AIR、编译并执行四层 OMC
+bash targets/cpro/scripts/decoder_run.sh --mode 4 --phase decode --from-valid64-prefill
+```
+
+如果 78 上有多份匹配的 CPU prefill，设置 `CPU_VALID64_PREFILL_MANIFEST` 为所选版本的 `manifest.json`。默认实验目录为 `${DECODER_RUN_ROOT:-$AI_RUN_DIR/target/tests}/from-valid64-prefill/4-decode-t1`。35 上的 `board/comparison.json` 记录最早超阈值的 hidden、各缓存保留检查和本次 prefill 的来源。`board/matrices.csv` 给出 CPU 与 CPro 在 L0–L3 的 hidden、各层状态和 L3 新增 K/V 行上的对比。四层诊断 logits 来自 L3 接输出头。此用例覆盖从 CPU 历史开始的一步 decode，CPro 自身的 prefill→decode 缓存交接需另行验证。
+
+
 ### 用相同的算子配置跑 40 层单块 prefill
 
 78 端按当前 prompt 准备 40 层 CPU、310P golden，导出一张 L0–L39 的 T64 AIR。三端走 wrapper 的 token ID 查表分支。QLinear 的 W4 权重 scale 和共享专家门控沿用已验证的 FP16 设置，GDN 的 `out_proj` 直接送入残差加法。

@@ -241,7 +241,7 @@ def board(run, mode, phase, remote, ddk, config, diagnosis, recovery, *, gdn_con
           operator_dump=False, dump=False, shared_gate_fp16_sigmoid=False, qlinear_scale_fp16=False,
           native_activations=False, silu_only=False, softplus_only=False, gdn_silu_only=False, gdn_silu_site=False,
           all_silu_no_gate_cast=False, physical_convstate=False, rms_silu_layers=False, rms_silu_token_view=False,
-          native_convstate=False, hidden_trace=False, l0_convstate_dump=False):
+          native_convstate=False, hidden_trace=False, l0_convstate_dump=False, from_valid64_prefill=False):
     bundle = run/'package'
     if (step == 'execute' or original_omg) and not bundle.is_dir():
         raise FileNotFoundError(f'Provide the package and compiled OMCs from the compile stage: {bundle}')
@@ -263,7 +263,7 @@ def board(run, mode, phase, remote, ddk, config, diagnosis, recovery, *, gdn_con
                               silu_only=silu_only, softplus_only=softplus_only, gdn_silu_only=gdn_silu_only,
                               gdn_silu_site=gdn_silu_site, all_silu_no_gate_cast=all_silu_no_gate_cast,
                               physical_convstate=physical_convstate, native_convstate=native_convstate,
-                              hidden_trace=hidden_trace, rms_silu_layers=rms_silu_layers,
+                              hidden_trace=hidden_trace, from_valid64_prefill=from_valid64_prefill, rms_silu_layers=rms_silu_layers,
                               rms_silu_token_view=rms_silu_token_view).items():
         if manifest.get(key, False) == selected:
             continue
@@ -281,6 +281,8 @@ def board(run, mode, phase, remote, ddk, config, diagnosis, recovery, *, gdn_con
         raise ValueError(f'{bundle}: missing the intermediate golden for this --dump run')
     ref = read(fixture/'reference.json')
     length = ref['prompt_length']
+    if ref.get('from_valid64_prefill', False) != from_valid64_prefill:
+        raise ValueError('The board package carries a different prefill history')
     stamp = sha(bundle/'manifest.json')
     if original_omg:
         baseline = read(run/'L00/omc/build.json')
@@ -301,7 +303,7 @@ def board(run, mode, phase, remote, ddk, config, diagnosis, recovery, *, gdn_con
             compiled(case, base, ddk, diagnosis, stamp, original_omg=original_omg)
         return True
     runtime = read(config.parent/read(config)['assets'])['environment']
-    pieces = read(fixture/'tokens.json')
+    pieces = None if from_valid64_prefill else read(fixture/'tokens.json')
     feeds = {k: (fixture, v) for k, v in cpro_input_records(ref).items()}
     if operator_dump:
         case = bundle/case_name(groups(mode)[0])
@@ -334,7 +336,10 @@ def board(run, mode, phase, remote, ddk, config, diagnosis, recovery, *, gdn_con
                 save_json(destination, dict(status='INCOMPLETE', issue=str(exc)))
                 print(f'[padding] dump 已回收，尾行对照未完成：{exc}，见 {destination}', flush=True)
         return received
-    scores = {b: {r: {} for r in ('cpu', '310p', 'cpro')} for b in ('cpu', '310p', 'cpro')}
+    backends = ('cpu', 'cpro') if from_valid64_prefill else ('cpu', '310p', 'cpro')
+    baseline = 'cpu' if from_valid64_prefill else '310p'
+    golden = ref['cpu' if from_valid64_prefill else 'outputs']
+    scores = {b: {r: {} for r in backends} for b in backends}
     failures, unchanged, predictions = [], {}, {}
     for group in groups(mode):
         name = case_name(group)
@@ -346,10 +351,12 @@ def board(run, mode, phase, remote, ddk, config, diagnosis, recovery, *, gdn_con
         try:
             build, model, weights = compiled(case, base, ddk, diagnosis, stamp, original_omg=original_omg)
             board_case = directory_name(mode, phase)
+            if from_valid64_prefill:
+                board_case += '-from-valid64'
             if mode == 'layerwise':
                 board_case += '-' + case.name
-            values = replay(base, case, build, model, weights, feeds, ref['outputs'], runtime, stamp, recovery,
-                            board_case, replace_inputs, replace_weights, shape_config=config,
+            values = replay(base, case, build, model, weights, feeds, golden, runtime, stamp, recovery,
+                            board_case, replace_inputs or from_valid64_prefill, replace_weights, shape_config=config,
                             original_board_args=original_board_args or gdn_conv == 'original', operator_dump=dump)
         except Exception as exc:
             save_json(run/'comparison.json', dict(status='INTERRUPTED', message=str(exc), **progress))
@@ -359,9 +366,11 @@ def board(run, mode, phase, remote, ddk, config, diagnosis, recovery, *, gdn_con
         compared = set()
         for role, cpro in decoder_outputs(values, group):
             compared.add(role)
-            cpu, nz = ref['cpu'][role], ref['outputs'][role]
-            arrays = {'cpu': read_tensor(sized_file(fixture, cpu), cpu),
-                      '310p': read_tensor(sized_file(fixture, nz), nz), 'cpro': cpro}
+            cpu = ref['cpu'][role]
+            arrays = {'cpu': read_tensor(sized_file(fixture, cpu), cpu), 'cpro': cpro}
+            if '310p' in backends:
+                nz = ref['outputs'][role]
+                arrays['310p'] = read_tensor(sized_file(fixture, nz), nz)
             if role.startswith(('key_cache_', 'value_cache_')):
                 initial = ref['inputs'][role]
                 before = read_tensor(sized_file(fixture, initial), initial)
@@ -371,20 +380,31 @@ def board(run, mode, phase, remote, ddk, config, diagnosis, recovery, *, gdn_con
             if role == 'logits':
                 for backend, logits in arrays.items():
                     token = int(logits.argmax())
-                    predictions[backend] = dict(id=token, text=pieces[token]) if np.isfinite(logits).all() else None
+                    prediction = dict(id=token) if pieces is None else dict(id=token, text=pieces[token])
+                    predictions[backend] = prediction if np.isfinite(logits).all() else None
             for b, x in arrays.items():
                 scope, actual = comparison_view(role, x, phase, length)
                 for r, y in arrays.items():
                     scores[b][r][role] = {scope: metrics(actual, comparison_view(role, y, phase, length)[1])}
-            if not scores['cpro']['310p'][role][scope]['passed']:
+            if not scores['cpro'][baseline][role][scope]['passed']:
                 failures.append(role)
         # A later failed layer still leaves the completed layer comparisons accessible.
         write_matrices(base/'matrices.csv', {b: {r: {k: v for k, v in s.items() if k in compared}
-                                                for r, s in row.items()} for b, row in scores.items()}, display=False)
-    print(f'[{mode}/{phase}] 汇总 CPU、310P、CPro 的 3×3 精度矩阵 → {run}', flush=True)
-    write_matrices(run/'matrices.csv', scores)
+                                                for r, s in row.items()} for b, row in scores.items()}, display=False, backends=backends)
+    print(f'[{mode}/{phase}] 汇总 {" / ".join(backends)} 精度矩阵 → {run}', flush=True)
+    write_matrices(run/'matrices.csv', scores, backends=backends)
     status = 'FAILED_ACCURACY' if failures else 'PASSED'
-    dump_info = {}
+    dump_info = dict(prefill=ref['prefill'], logits_scope='four_layer_head') if from_valid64_prefill else {}
+    if from_valid64_prefill:
+        first = None
+        for role in ('hidden_0', 'hidden_1', 'hidden_2', 'hidden_3', 'key_cache_3', 'value_cache_3'):
+            m = scores['cpro']['cpu'][role][f'position{length}']
+            if first is None and role.startswith('hidden_') and not m['passed']:
+                first = role
+            print(f'{role}  cos={m["cosine"]}  relative_l2={m["relative_l2"]}  '
+                  f'error_ratio={m["error_ratio"]}  passed={m["passed"]}', flush=True)
+        dump_info['first_failed_hidden'] = first
+        print(f'首次超阈值 hidden：{first or "四层均通过"}', flush=True)
     if dump:
         folder = run/'L00/replay'
         inventory = read(folder/'dump-inventory.json')
@@ -402,6 +422,6 @@ def board(run, mode, phase, remote, ddk, config, diagnosis, recovery, *, gdn_con
                                           status=status, **dump_info))
     print(f'Top1 {predictions}', flush=True)
     if failures:
-        print('CPro 对 310P 比较或缓存写入检查未通过：' + ', '.join(failures), flush=True)
+        print(f'CPro 对 {baseline} 比较或缓存写入检查未通过：' + ', '.join(failures), flush=True)
     print(f'{status} {run / "comparison.json"}', flush=True)
     return status in ('PASSED', 'DUMP_RECEIVED')

@@ -22,7 +22,7 @@ MAX_NEW_TOKENS = 16
 KV_LAYERS = list(range(3, 40, 4))
 
 
-def select_prefill(parent, manifest, reference):
+def select_prefill(parent, manifest, reference, *, selector='--cpu-decode-from'):
     if manifest is None:
         matches = []
         for path in sorted(parent.glob('*/manifest.json')):
@@ -31,9 +31,9 @@ def select_prefill(parent, manifest, reference):
                 matches.append(path)
         if not matches:
             raise FileNotFoundError(f'No completed local valid64 CPU prefill matches this configuration under {parent}. '
-                                    'Complete the CPU valid64 prefill or select its manifest with --cpu-decode-from.')
+                                    f'Complete the CPU valid64 prefill or select its manifest with {selector}.')
         if len(matches) > 1:
-            raise ValueError('Multiple compatible CPU prefills. Select the previous run with --cpu-decode-from: '
+            raise ValueError(f'Multiple compatible CPU prefills. Select the previous run with {selector}: '
                              + ', '.join(map(str, matches)))
         manifest, = matches
     manifest = manifest.resolve(strict=True)

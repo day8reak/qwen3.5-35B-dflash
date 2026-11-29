@@ -144,6 +144,15 @@ def prepare_stage(args, run):
         stamp['hidden_trace'] = True
     if args.dump:
         stamp['dump'] = True
+    if args.action == 'reference' and args.from_valid64_prefill:
+        from decoder_four_decode_valid64 import capture
+        cache = required('AI_RUN_DIR')/'target/golden/40-prefill-t64/valid64-cpu'
+        with tempfile.TemporaryDirectory(dir=run, prefix='.capture-') as tmp:
+            stage = Path(tmp)/'fixture'
+            stage.mkdir()
+            capture(stage, cache, src, cfg)
+            stage.rename(fixture)
+        return
     if args.action == 'reference':
         from qwen35_moe_dflash.target.prefill_t64 import (
             chain_reference, cpu_reference, decoder_case_reference, decoder_embedding, split_cpu_reference,
@@ -185,7 +194,9 @@ def prepare_stage(args, run):
         raise ValueError('The dump run requires the L0 intermediate golden from decoder_prepare.sh --dump')
     if (ref['mode'], ref['phase']) != (args.mode, args.phase):
         raise ValueError('Reference differs from selected case')
-    if args.mode != '40' and not ref.get('embedding_inputs'):
+    if bool(ref.get('from_valid64_prefill')) != args.from_valid64_prefill:
+        raise ValueError('Decoder fixture and selected prefill history differ')
+    if args.mode != '40' and not args.from_valid64_prefill and not ref.get('embedding_inputs'):
         raise ValueError('Regenerate the decoder golden to capture the external embedding rows and scales')
     if args.gdn_conv == 'taps':
         from qwen35_moe_dflash.target.prefill_t64.gdn_taps import taps_source
@@ -248,7 +259,8 @@ def prepare_stage(args, run):
             adapted = export_source(prepared, Path(tmp)/'source', rmsnorm_patch=args.rmsnorm_patch,
                                     shared_gate_fp16_sigmoid=args.shared_gate_fp16_sigmoid,
                                     qlinear_scale_fp16=args.qlinear_scale_fp16,
-                                    fold_norm_gamma=not native_four, native_prefill=native_four, hidden_trace=args.hidden_trace)
+                                    fold_norm_gamma=not native_four, native_prefill=native_four, hidden_trace=args.hidden_trace,
+                                    valid64_decode=args.from_valid64_prefill)
             exporter(working, fixture, ref, src, cfg, adapted, **options)
     files = [r for r in files_under(working, working) if r['path'] != 'manifest.json']
     save_json(working/'manifest.json', dict(**stamp, files=files))
@@ -335,6 +347,9 @@ def worker(args, action, root, remote):
     label = {'transfer': '接收上游产物', 'reference': '运行 310P 参考并计算 CPU golden', 'air': '从选定的 CPro 源码导出 AIR',
              'compile': '编译 OMC 并保存 I/O 描述', 'execute': '上板执行已编译 OMC 并比较三端结果',
              'diagnose': '诊断已保留的 OMG 编译或板端失败记录', 'board': '读取 AIR、编译 OMC、上板并比较三端结果'}[action]
+    if args.from_valid64_prefill and action in ('reference', 'execute', 'board'):
+        label = ('从 valid64 CPU prefill 的 token 和缓存计算四层 decode golden' if action == 'reference'
+                 else '用相同的 valid64 CPU prefill 缓存上板执行四层 decode 并比较')
     if args.valid64_from:
         if args.inspect_attempt:
             label = '离线复核 40 层 valid64 的 L0 ConvState'
@@ -460,7 +475,14 @@ def main():
                            help='continue a specific completed CPU valid64 prefill golden')
     cpu_input.add_argument('--cpu-valid64-from', type=Path, metavar='INPUTS_JSON',
                            help='generate only the 40-layer CPU golden from a successful CPro valid64 replay')
+    parser.add_argument('--from-valid64-prefill', action='store_true',
+                        help='compare four decode layers at position 64 using CPU prefill logits and caches')
     a = parser.parse_args()
+    if a.from_valid64_prefill:
+        if (a.mode, a.phase) != ('4', 'decode') or a.gdn_conv not in (None, 'conv2d'):
+            parser.error('--from-valid64-prefill requires --mode 4 --phase decode with grouped Conv2D')
+        a.rmsnorm_patch = True
+        a.gdn_conv = 'conv2d'
     cpu_golden = a.cpu_valid64 or a.cpu_valid64_from or a.cpu_decode_from
     if cpu_golden and (a.mode != '40' or a.action not in ('golden', '_reference')
                        or any((a.valid64_from, a.dump, a.gate_probe, a.inspect_attempt))):
@@ -481,8 +503,8 @@ def main():
         parser.error('--inspect-attempt requires l0-convstate-dump or --valid64-from with --dump, and an attempt name')
     # Keep these settings in artifact manifests so an older AIR cannot silently replace this recipe.
     aligned_prefill = a.mode in ('linear', '4', '40') and a.phase == 'prefill' and not a.no_patch
-    a.shared_gate_fp16_sigmoid = aligned_prefill
-    a.qlinear_scale_fp16 = aligned_prefill
+    a.shared_gate_fp16_sigmoid = aligned_prefill or a.from_valid64_prefill
+    a.qlinear_scale_fp16 = aligned_prefill or a.from_valid64_prefill
     if a.hidden_trace and (a.mode not in ('4', '40') or a.phase != 'prefill' or a.no_patch):
         parser.error('--hidden-trace requires patched --mode 4 or 40 with --phase prefill')
     if a.cache_existing_golden and ((a.mode, a.phase) != ('40', 'prefill')
@@ -551,7 +573,9 @@ def main():
     if a.action == 'plan':
         schedule = groups(a.mode)
         print(json.dumps(dict(directory=slug, mode=a.mode, phase=a.phase, gdn_conv=a.gdn_conv, rows=64 if a.phase == 'prefill' else 1,
-                              prompt='310P YAML prompts[0]', dump=a.dump, hidden_trace=a.hidden_trace, rmsnorm_patch=a.rmsnorm_patch, no_patch=a.no_patch, native_activations=a.native_activations,
+                              prompt='CPU valid64 prefill top1' if a.from_valid64_prefill else '310P YAML prompts[0]',
+                              dump=a.dump, hidden_trace=a.hidden_trace, rmsnorm_patch=a.rmsnorm_patch,
+                              no_patch=a.no_patch, native_activations=a.native_activations,
                               silu_only=a.silu_only, softplus_only=a.softplus_only, gdn_silu_only=a.gdn_silu_only,
                               gdn_silu_site=a.gdn_silu_site, all_silu_no_gate_cast=a.all_silu_no_gate_cast,
                               rms_silu_layers=a.rms_silu_layers, rms_silu_token_view=a.rms_silu_token_view,
@@ -570,6 +594,8 @@ def main():
         parser.error('--recovery applies to board --mode layerwise')
     from qwen35_moe_dflash.common.artifacts import output_path
     parent = a.run_root or Path(os.getenv('DECODER_RUN_ROOT', required('AI_RUN_DIR')/'target/tests'))
+    if a.from_valid64_prefill and not a.run_root:
+        parent = parent/'from-valid64-prefill'
     if cpu_golden:
         cache = output_path(required('AI_RUN_DIR')/'target/golden'/slug/'valid64-cpu')
         case = output_path(a.run or (a.run_root/slug if a.run_root else cache))
@@ -593,7 +619,11 @@ def main():
     if selected.name != slug or root.name != slug or selected.is_symlink():
         parser.error(f'case directory must be named {slug}. Set --run-root to change its parent.')
     remote_parent = os.getenv(f'DECODER_{a.artifact.upper()}_REMOTE_ROOT') if a.artifact else None
-    remote = a.remote_run or Path(remote_parent or os.getenv('DECODER_REMOTE_RUN_ROOT', root.parent))/slug
+    upstream_root = remote_parent or os.getenv('DECODER_REMOTE_RUN_ROOT')
+    upstream = Path(upstream_root) if upstream_root else root.parent
+    if upstream_root and a.from_valid64_prefill and not a.run_root and upstream.name != 'from-valid64-prefill':
+        upstream = upstream/'from-valid64-prefill'
+    remote = a.remote_run or upstream/slug
     if not remote.is_absolute() or '..' in remote.parts:
         parser.error('remote case must be an absolute path on the export host')
     native = (a.mode, a.phase) == ('40', 'prefill')
@@ -691,7 +721,7 @@ def main():
                          native_activations=a.native_activations, silu_only=a.silu_only, softplus_only=a.softplus_only,
                          gdn_silu_only=a.gdn_silu_only, gdn_silu_site=a.gdn_silu_site,
                          all_silu_no_gate_cast=a.all_silu_no_gate_cast, physical_convstate=a.physical_convstate,
-                         native_convstate=a.native_convstate, hidden_trace=a.hidden_trace,
+                         native_convstate=a.native_convstate, hidden_trace=a.hidden_trace, from_valid64_prefill=a.from_valid64_prefill,
                          rms_silu_layers=a.rms_silu_layers, rms_silu_token_view=a.rms_silu_token_view):
                 return 1
         else:
