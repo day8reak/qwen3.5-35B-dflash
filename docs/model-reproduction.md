@@ -1,6 +1,6 @@
 # Target、Draft 与 DFlash 复现
 
-35/78 使用的 Target、Draft 和同一组输入的参考结果，是后续整网对齐的依据。外部环境已经完成 PyTorch Add 经 TorchAir 导出 AIR、ATC 编译 OMC 和 CPro 上板回读，也在 CPU 上验证了缩小模型的一次 DFlash 解码。35B 的外部编译、上板精度和性能待取得对应基线后验证。
+35/78 使用的 Target、Draft 和同一组输入的参考结果，是后续整网对齐的依据。外部环境已经完成 PyTorch Add 经 TorchAir 导出 AIR、ATC 编译 OMC 和 CPro 上板回读，已用公开权重在 CPU 上运行完整六层 Draft 和共享词表头，也验证了缩小模型的一次 DFlash 解码。Draft 自定义 Top1 的实机验证见 [公开构建与回读步骤](../targets/cpro/ops/draft-top1/README.md)。35B 的外部编译、上板精度和性能待取得对应基线后验证。
 
 | 复现环节 | 本分支保留的入口 |
 |---|---|

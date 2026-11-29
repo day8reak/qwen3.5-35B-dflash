@@ -37,13 +37,19 @@ bash "$SKILL_DIR/scripts/check.sh" pytorch "$ENV_DIR" "$FRONTEND_DIR" "$CASE_DIR
 bash "$SKILL_DIR/scripts/check.sh" board "$CASE_DIR" "$SN"
 ```
 
-`torchair.dynamo_export` 在 CPU 上把该模型转换为 `Data → Add → NetOutput`，写出 `add.air`。脚本使用上游 Lite 上下文关闭依赖主机 NPU 的融合，并在文件写出的位置保存 TorchAir 已生成的 GE ModelDef 原始字节。该适配只接受本例的无权重 Add 图。随后单独启动的 ATC 仅从磁盘读取 AIR。
+`torchair.dynamo_export` 在 CPU 上把该模型转换为 `Data → Add → NetOutput`，写出 `add.air`。脚本使用上游 Lite 上下文关闭依赖主机 NPU 的融合，并在文件写出的位置保存 TorchAir 已生成的 GE ModelDef 原始字节。导出时按调用方声明核对图中的单算子类型。随后单独启动的 ATC 仅从磁盘读取 AIR。
 
 ```bash
 atc --framework=1 --model="$CASE_DIR/add.air" --soc_version=KirinX90 --output="$CASE_DIR/add"
 ```
 
 板端输入和参考输出由同一个 PyTorch 模型在 CPU 生成。查看 `pytorch.log`、`dynamo.pbtxt`、`atc.log`，以及 `replays/run-*/board.log`、`output.bin`、`compare.log`。实测正确输出的 SHA-256 为 `810234c98d97d6ec79e309a99d958e6df159495d43b9a9f813ad35a34b3f6323`。
+
+## 编译独立自定义算子
+
+在已验证的 CANN 9.3.0 安装上，`tools/op_project_templates/ascendc/customize` 提供工程模板。用 `ASCEND_COMPUTE_UNIT=kirinx90` 构建 host 注册与 tiling，再按生成的 `aic-kirinx90-ops-info.ini` 调用工具包自带的 `ascendc_impl_build.py` 生成设备编译入口。把 `ASCEND_CUSTOM_OPP_PATH` 设为本次构建的 vendor 目录后调用 ATC。
+
+用于单输入、单输出静态图的 `run_add.c` 可通过可选的最后两个参数校验 NNRT 实际 dtype、物理 shape 和字节数。Draft StableArgMax 的实测参数为 `fp16:1x1x15x248320 i32:1x15x1x1`。省略参数时校验原 Add 小图的 ABI。实测形状适用范围为该 OMC 与设备后端。
 
 ## 使用公开 epair 流程
 

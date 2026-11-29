@@ -1,5 +1,6 @@
 """Export a real PyTorch Add graph and its CPU reference for the CPro replay."""
 import argparse
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,18 +13,18 @@ class Add(torch.nn.Module):
         return torch.add(x, x)
 
 
-def write_air(serialized, options):
+def write_air(serialized, options, *, op_type):
     # TorchAir supplies a serialized GE ModelDef at its native file writer boundary.
     from torchair._ge_concrete_graph.ge_ir_pb2 import ModelDef
 
     graph = ModelDef.FromString(serialized)
-    if len(graph.graph) != 1 or [op.type for op in graph.graph[0].op] != ["Data", "Add", "NetOutput"]:
-        raise ValueError("Unexpected operator graph for the Add validation case")
+    if len(graph.graph) != 1 or [op.type for op in graph.graph[0].op] != ["Data", op_type, "NetOutput"]:
+        raise ValueError(f"Unexpected graph for {op_type}")
     output = Path(options["export_path_dir"]) / options["export_name"]
     output.write_bytes(serialized)
 
 
-def export_air(model, x, directory):
+def export_air(model, x, directory, *, name="add", op_type="Add", register=None):
     # CPU tensors need the public PyTorch device predicate consulted by TorchAir.
     torch.utils.rename_privateuse1_backend("npu")
     torch.utils.generate_methods_for_privateuse1_backend(
@@ -39,9 +40,11 @@ def export_air(model, x, directory):
         config.experimental_config.pattern_fusion_pass = False
         # The public Lite context omits the native export sink. Persist exactly the
         # bytes TorchAir supplies. Operator conversion and shape inference stay upstream.
-        with patch.object(_torchair, "export", write_air, create=True):
+        if register is not None:
+            register(torchair)
+        with patch.object(_torchair, "export", partial(write_air, op_type=op_type), create=True):
             torchair.dynamo_export(
-                x, model=model, config=config, export_path=str(directory), export_name="add", dynamic=False
+                x, model=model, config=config, export_path=str(directory), export_name=name, dynamic=False
             )
 
 
