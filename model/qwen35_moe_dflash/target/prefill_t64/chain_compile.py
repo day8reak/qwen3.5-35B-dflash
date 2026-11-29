@@ -1,11 +1,10 @@
 """Compile the 40-layer chain on the receiving DDK host and release each layer's AIR."""
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
-import sys
 import tempfile
 
 from ...common.artifacts import output_path
@@ -21,9 +20,37 @@ def _load(path):
 
 
 def _pull(path, local_root, remote_root):
-    tool = Path(__file__).resolve().parents[4] / 'targets/cpro/scripts/pull_artifacts.py'
-    source = remote_root / path.relative_to(local_root)
-    subprocess.run([sys.executable, str(tool), '--from', 'air', str(source), '--to', str(path)], check=True)
+    """Stage a baseline file or directory from a locally accessible export tree."""
+    source = (remote_root / path.relative_to(local_root)).resolve(strict=True)
+    destination = path.absolute()
+    if source == destination:
+        return
+    if source in destination.parents or destination in source.parents:
+        raise ValueError(f'Overlapping artifact paths: {source} and {destination}')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.stage-', dir=destination.parent) as work:
+        staged = Path(work) / 'incoming'
+        if source.is_dir():
+            shutil.copytree(source, staged)
+        else:
+            shutil.copy2(source, staged)
+        parent_fd = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(parent_fd, fcntl.LOCK_EX)
+            if destination.is_symlink() or (destination.exists() and staged.is_dir() != destination.is_dir()):
+                raise ValueError(f'Destination type differs from source: {destination}')
+            if destination.is_dir():
+                previous = Path(work) / 'previous'
+                destination.rename(previous)
+                try:
+                    staged.rename(destination)
+                except BaseException:
+                    previous.rename(destination)
+                    raise
+            else:
+                staged.replace(destination)
+        finally:
+            os.close(parent_fd)
 
 
 def _local(path):

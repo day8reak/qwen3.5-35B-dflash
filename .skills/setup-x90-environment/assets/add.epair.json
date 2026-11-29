@@ -1,0 +1,243 @@
+{
+  "graph_module": {
+    "graph": {
+      "inputs": [
+        {
+          "as_tensor": {
+            "name": "x"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "as_tensor": {
+            "name": "add"
+          }
+        }
+      ],
+      "nodes": [
+        {
+          "target": "torch.ops.aten.add.Tensor",
+          "inputs": [
+            {
+              "name": "self",
+              "arg": {
+                "as_tensor": {
+                  "name": "x"
+                }
+              },
+              "kind": 1
+            },
+            {
+              "name": "other",
+              "arg": {
+                "as_tensor": {
+                  "name": "x"
+                }
+              },
+              "kind": 1
+            }
+          ],
+          "outputs": [
+            {
+              "as_tensor": {
+                "name": "add"
+              }
+            }
+          ],
+          "metadata": {},
+          "ascend_ir": {
+            "source": "converter",
+            "ops": [
+              {
+                "name": "add_test",
+                "type": "Add",
+                "input": [
+                  "x:0",
+                  "x:0"
+                ],
+                "inputDesc": [
+                  {
+                    "name": "x1",
+                    "dtype": "DT_FLOAT16",
+                    "layout": "ND",
+                    "shape": {
+                      "dim": [
+                        1,
+                        16,
+                        16,
+                        16
+                      ]
+                    }
+                  },
+                  {
+                    "name": "x2",
+                    "dtype": "DT_FLOAT16",
+                    "layout": "ND",
+                    "shape": {
+                      "dim": [
+                        1,
+                        16,
+                        16,
+                        16
+                      ]
+                    }
+                  }
+                ],
+                "outputDesc": [
+                  {
+                    "name": "y",
+                    "dtype": "DT_FLOAT16",
+                    "layout": "ND",
+                    "shape": {
+                      "dim": [
+                        1,
+                        16,
+                        16,
+                        16
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "mapping": {
+              "inputs": {
+                "x": "x:0"
+              },
+              "outputs": {
+                "add": "add_test:0"
+              }
+            }
+          }
+        }
+      ],
+      "tensor_values": {
+        "x": {
+          "dtype": 6,
+          "sizes": [
+            {
+              "as_int": 1
+            },
+            {
+              "as_int": 16
+            },
+            {
+              "as_int": 16
+            },
+            {
+              "as_int": 16
+            }
+          ],
+          "requires_grad": false,
+          "device": {
+            "type": "cpu",
+            "index": null
+          },
+          "strides": [
+            {
+              "as_int": 4096
+            },
+            {
+              "as_int": 256
+            },
+            {
+              "as_int": 16
+            },
+            {
+              "as_int": 1
+            }
+          ],
+          "storage_offset": {
+            "as_int": 0
+          },
+          "layout": 7
+        },
+        "add": {
+          "dtype": 6,
+          "sizes": [
+            {
+              "as_int": 1
+            },
+            {
+              "as_int": 16
+            },
+            {
+              "as_int": 16
+            },
+            {
+              "as_int": 16
+            }
+          ],
+          "requires_grad": false,
+          "device": {
+            "type": "cpu",
+            "index": null
+          },
+          "strides": [
+            {
+              "as_int": 4096
+            },
+            {
+              "as_int": 256
+            },
+            {
+              "as_int": 16
+            },
+            {
+              "as_int": 1
+            }
+          ],
+          "storage_offset": {
+            "as_int": 0
+          },
+          "layout": 7
+        }
+      },
+      "sym_int_values": {},
+      "sym_bool_values": {},
+      "sym_float_values": {},
+      "custom_obj_values": {},
+      "is_single_tensor_return": true
+    },
+    "signature": {
+      "input_specs": [
+        {
+          "user_input": {
+            "arg": {
+              "as_tensor": {
+                "name": "x"
+              }
+            }
+          }
+        }
+      ],
+      "output_specs": [
+        {
+          "user_output": {
+            "arg": {
+              "as_tensor": {
+                "name": "add"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "module_call_graph": [],
+    "metadata": {},
+    "treespec_namedtuple_fields": {}
+  },
+  "opset_version": {
+    "aten": 10
+  },
+  "range_constraints": {},
+  "schema_version": {
+    "major": 8,
+    "minor": 7
+  },
+  "verifiers": [
+    "ATEN"
+  ],
+  "torch_version": "2.7.1+cpu"
+}

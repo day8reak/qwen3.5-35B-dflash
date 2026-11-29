@@ -1,1 +1,0 @@
-l0_attention_cpu_silu_board.sh

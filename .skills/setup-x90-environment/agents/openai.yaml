@@ -1,0 +1,4 @@
+interface:
+  display_name: "Kirin X90 环境配置"
+  short_description: "搭建公开 CANN 编译环境并通过 USB HDC 在 X90 上验证 OMC"
+  default_prompt: "使用 $setup-x90-environment 配置 Kirin X90 编译环境并上板验证。"
