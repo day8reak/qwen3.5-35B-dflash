@@ -20,6 +20,10 @@ bash "$SKILL_DIR/scripts/check.sh" board "$CASE_DIR" "$SN"
 
 本例从 [PyTorch 的 Add 模块](.skills/setup-x90-environment/scripts/pytorch_add.py) 导出 AIR，公开版 ATC 读取该文件生成 OMC。实测设备为 HAD-W32，系统为 OpenHarmony 7.1.0.21。FP16 Add 通过公开 NNRT 的 HIAI_F 后端执行，板端回读的全部 4096 个值与主机参考相同。需要在其他 Codex 工作目录复用时，可将 [skill 目录](.skills/setup-x90-environment) 安装到用户的 Codex skills 目录。
 
+## 六层 Draft 上板
+
+公开分支提供从真实检查点导出六层 PyTorch Draft、编译 KirinX90 OMC、在 CPro 的 NNRT 上计算完整词表并与 PyTorch 对照的入口。[独立运行步骤与实测结果](targets/cpro/draft-public/README.md)
+
 ## 模型实现
 
 分支保留 40 层 Target、6 层 Draft 的模型定义、权重和量化接口、状态映射，以及 DFlash 生成与验证逻辑。缩小模型可以在 CPU 上独立运行；复现 35/78 整网所需的权重、版本和参考输出将另行提供。[模型结构](docs/model-architecture.md) · [复现步骤与当前结果](docs/model-reproduction.md)

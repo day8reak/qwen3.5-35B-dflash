@@ -1,0 +1,138 @@
+{
+  "device": {
+    "product": "HAD-W32",
+    "soc": "KirinX90",
+    "system": "OpenHarmony 7.1.0.21",
+    "backend": "HIAI_F"
+  },
+  "toolkit": "CANN 9.3.0 mobile-station",
+  "draft_revision": "52cb554b4995dede3e2e1bdb129cdb1f3529332b",
+  "target_revision": "59d61f3ce65a6d9863b86d2e96597125219dc754",
+  "input": "synthetic Target features, real anchor and MASK embeddings",
+  "artifacts_sha256": {
+    "core.air": "bd6103bb660a4e91e281f401202316264fb50fb8924e43ddabfe69bd2a14d775",
+    "core.omc": "01411e03d44300d0cac5700fd688c3a423df32145383a3bc390be3bb59517198",
+    "head_tile.air": "0d97128dec550c36d3e270a6fb39d967c925c7d0129aa5cd12a3a4254b82da76",
+    "head_tile.omc": "3b45c255905009f66c580161e319e4d807bfdfddcdc8d22b396b1ce427b34d1a",
+    "stable_arg_max.omc": "f0db2af4b08fb9796507f475e682549364abba1d3a62fb1b404f282627908da0"
+  },
+  "attention_checks": [
+    {
+      "case": 0,
+      "repeats": 3,
+      "cosine": 0.9999999999286595,
+      "max_abs": 0.001953125
+    },
+    {
+      "case": 1,
+      "repeats": 3,
+      "cosine": 0.9999999999326128,
+      "max_abs": 0.00048828125
+    },
+    {
+      "case": 2,
+      "repeats": 3,
+      "cosine": 0.9999999999167166,
+      "max_abs": 0.00048828125
+    }
+  ],
+  "pytorch_fp16": {
+    "cases": [
+      {
+        "seed": 17,
+        "hidden": {
+          "cosine": 0.9999544211403413,
+          "rmse": 0.009547640636612655,
+          "max_abs": 0.064453125
+        },
+        "logits": {
+          "cosine": 0.999991310546336,
+          "rmse": 0.008615943138095394,
+          "max_abs": 0.068359375
+        },
+        "tokens": [
+          318,
+          220,
+          198,
+          1,
+          8,
+          8,
+          11,
+          11,
+          198,
+          25,
+          198,
+          198,
+          198,
+          220,
+          220
+        ],
+        "matched": 14,
+        "differences": [
+          {
+            "row": 0,
+            "reference_token": 13,
+            "board_token": 318,
+            "reference_scores": [
+              8.0390625,
+              8.03125
+            ],
+            "board_scores": [
+              8.015625,
+              8.0546875
+            ]
+          }
+        ]
+      },
+      {
+        "seed": 23,
+        "hidden": {
+          "cosine": 0.9999382242435214,
+          "rmse": 0.011115377853226912,
+          "max_abs": 0.091796875
+        },
+        "logits": {
+          "cosine": 0.999988986007843,
+          "rmse": 0.009594790412309151,
+          "max_abs": 0.10546875
+        },
+        "tokens": [
+          318,
+          318,
+          198,
+          1,
+          1,
+          8,
+          1923,
+          11,
+          11,
+          11,
+          198,
+          198,
+          198,
+          220,
+          220
+        ],
+        "matched": 15,
+        "differences": []
+      }
+    ],
+    "all_tokens_equal": false
+  },
+  "fp32_first_row_seed17": [
+    8.033106803894043,
+    8.032792091369629
+  ],
+  "compared_output_sha256": {
+    "17": {
+      "out-hidden.bin": "504ca13f69f2f766914b509b549756b32ce3fe440b7bac3e8ee62d8f55b789af",
+      "out-logits.bin": "bbc73ce2ceabe9faeea3bf08f0af8d866a8a1d86be78edecb115cecd478b083d",
+      "out-tokens.bin": "909b02d93c9420b013a0d81866f9379d97182c065ba7a350238f0a32af91a6cb"
+    },
+    "23": {
+      "out-hidden.bin": "dee85965419bccf21e76c39a49116dec68cd09ff20aa32dd222c9c3278dece51",
+      "out-logits.bin": "e86a36b6762d8946b2d7123974790f623606c16fae68b35b924b2aa70462d7cb",
+      "out-tokens.bin": "78b80db3d5756a38fb90c22d0ab78ced308f1e6d467ffe6b5fad67be0a20c845"
+    }
+  }
+}

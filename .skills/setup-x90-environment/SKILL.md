@@ -69,3 +69,11 @@ bash "$SKILL_DIR/scripts/check.sh" compile "$ENV_DIR" "$CASE_DIR-fixed"
 - runner 装载设备自带的 `/system/lib64/ndk/libhiai_foundation.so` 后枚举加速器。通过张量描述符核对 dtype、shape 和容量。
 - 使用 `OH_NNTensor_GetFd` 和 `DMA_BUF_IOCTL_SYNC` 包住主机侧输入写入与输出读取。只检查 `OH_NNExecutor_RunSync` 的返回码会漏掉缓存可见性错误。
 - 选算子时检查当前安装的 `opp/built-in/op_impl/ai_core/tbe/config/kirinx90`。在这个版本上，单独的 ReLU 曾生成 OMC，板端加载却报告 `kernelBin num ... num[0]`。遇到此类错误，用同一请求的 hiaiserver 日志和目标包的算子清单定位。
+
+## 从小图扩展到带权重的 Transformer
+
+在本次 CANN 9.3.0 环境中，FP16 线性层可从 PyTorch 导出为 `MatMulV3(x, weight, transpose_x2=true)`。ATC 使用 `--input_format=ND` 和公开工具链的 `--fusion_switch_file="$GE_FUSION_SWITCH_FILE"`。以 `[16,2048] × [512,2048]ᵀ` 为例，CPro 的两个输入槽位报告 65,536 和 2,097,152 字节，输出为 16,384 字节。用图内的参数名和实际描述符绑定输入，尤其是形状相同的 cos 和 sin。
+
+TorchAir 生成的 `FileConstant` 按 AIR 中的相对路径读取。保存 AIR 及其同级 `weight/` 目录，在该目录的父目录中启动 ATC。测试模型时用两组不同输入，在主机上独立计算参考 hidden、完整 logits 和首个最大值索引；同一张图成功返回也可能给出偏离参考的结果。
+
+六层 Draft 的公开示例包含独立的 PyTorch 参考、五输入 NNRT runner、板端分块词表投影及逐行 Top1 比较，可用于带权重模型的环境复验。[六层 Draft 编译、上板与对照](https://github.com/day8reak/qwen3.5-35B-dflash/tree/external/cpro-cann-9.3.0/targets/cpro/draft-public)
