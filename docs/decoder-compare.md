@@ -4,6 +4,18 @@
 
 ## 从 64 个有效 token 的 CPU prefill 定位 decode
 
+### 已完成的 40 层 CPU decode golden
+
+78 的运行日志记录了这次满 64 个有效 token 的 CPU golden，状态为 `COMPLETE`。相同输入的后续对比直接复用该版本。16 个生成 token 中，第一个取自 prefill 的 top-1，随后 15 步 decode 对应输入位置 64–78。最后一步在位置 78 输入 `71748`，预测 `271`。
+
+- 78 上的清单为 `$AI_RUN_DIR/target/golden/40-decode-t1/valid64-cpu/e72530c229695a2bb1197e086e295593c292617863137d84d33180db5022e41d/manifest.json`。
+- 生成的 token ID 为 `[99651, 110598, 96144, 95761, 332, 97744, 101195, 97602, 99752, 97462, 332, 9616, 15805, 83489, 71748, 271]`。
+- 解码文本（含末尾换行，以 JSON 字符串表示）为 `"世界上最高的山是**珠穆朗玛峰**（Mount Everest）。\n\n"`。
+
+四层定位使用下方的“复用同一份 valid64 prefill 缓存”命令。已有的 `position-64` 保存了 40 层 hidden 和全注意力层新增的 K/V 行。四层脚本只补算首步诊断所需的完整状态。
+
+### 首次建立 CPU golden
+
 78 上首次生成 40 层 CPU prefill 时执行以下命令。脚本在本机分词，保留聊天模板和原问句，在用户消息中重复“世界上最高的山”以补足 64 个有效位置。相同配置再次运行时会检查并复用 `$AI_RUN_DIR/target/golden/40-prefill-t64/valid64-cpu/<版本>/manifest.json` 和保存的状态。
 
 ```bash
@@ -17,8 +29,10 @@ bash targets/cpro/scripts/decoder_golden.sh --mode 40 --phase prefill --cpu-vali
 78 上读取已完成的 40 层 CPU valid64 golden，以位置 63 的 logits top-1 作输入 token。CPU 和 CPro 从同一 token ID 查表，并读取同一份 L0–L2 ConvState、recurrent state 和 L3 K/V。输入清单记录来源 prefill 及八个状态的文件信息。首次 decode 写入位置 64，GDR 的有效长度为 1，attention 可见位置 0–64。CPro 沿用已对齐的 prefill 源码设置，包括显式 ConvState 切片、分组 Conv2D、RoPE 提精度以及 FP16 的 W4 scale 和 shared gate。
 
 ```bash
-# 78，CPU golden 和 AIR
-bash targets/cpro/scripts/decoder_prepare.sh --mode 4 --phase decode --from-valid64-prefill
+# 78，从已完成的 decode 清单找到同一次 prefill，再准备四层单步参考和 AIR
+decode_manifest="${AI_RUN_DIR:?}/target/golden/40-decode-t1/valid64-cpu/e72530c229695a2bb1197e086e295593c292617863137d84d33180db5022e41d/manifest.json"
+prefill_manifest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["prefill_manifest"])' "$decode_manifest") &&
+  CPU_VALID64_PREFILL_MANIFEST="$prefill_manifest" bash targets/cpro/scripts/decoder_prepare.sh --mode 4 --phase decode --from-valid64-prefill
 
 # 35，接收 AIR、编译并执行四层 OMC
 bash targets/cpro/scripts/decoder_run.sh --mode 4 --phase decode --from-valid64-prefill
