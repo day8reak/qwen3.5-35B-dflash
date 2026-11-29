@@ -142,6 +142,15 @@ def prepare_stage(args, run):
     stamp = dict(mode=args.mode, phase=args.phase)
     if args.dump:
         stamp['dump'] = True
+    if args.action == 'reference' and args.from_valid64_prefill:
+        from decoder_four_decode_valid64 import capture
+        cache = required('AI_RUN_DIR')/'target/golden/40-prefill-t64/valid64-cpu'
+        with tempfile.TemporaryDirectory(dir=run, prefix='.capture-') as tmp:
+            stage = Path(tmp)/'fixture'
+            stage.mkdir()
+            capture(stage, cache, src, cfg)
+            stage.rename(fixture)
+        return
     if args.action == 'reference':
         from qwen35_moe_dflash.target.prefill_t64 import (
             chain_reference, cpu_reference, decoder_case_reference, decoder_embedding, split_cpu_reference,
@@ -178,7 +187,9 @@ def prepare_stage(args, run):
         raise ValueError('The dump run requires the L0 intermediate golden from decoder_prepare.sh --dump')
     if (ref['mode'], ref['phase']) != (args.mode, args.phase):
         raise ValueError('Reference differs from selected case')
-    if args.mode != '40' and not ref.get('embedding_inputs'):
+    if bool(ref.get('from_valid64_prefill')) != args.from_valid64_prefill:
+        raise ValueError('Decoder fixture and selected prefill history differ')
+    if args.mode != '40' and not args.from_valid64_prefill and not ref.get('embedding_inputs'):
         raise ValueError('Regenerate the decoder golden to capture the external embedding rows and scales')
     if args.gdn_conv == 'taps':
         from qwen35_moe_dflash.target.prefill_t64.gdn_taps import taps_source
@@ -241,7 +252,8 @@ def prepare_stage(args, run):
             adapted = export_source(prepared, Path(tmp)/'source', rmsnorm_patch=args.rmsnorm_patch,
                                     shared_gate_fp16_sigmoid=args.shared_gate_fp16_sigmoid,
                                     qlinear_scale_fp16=args.qlinear_scale_fp16,
-                                    fold_norm_gamma=not native_four, native_prefill=native_four)
+                                    fold_norm_gamma=not native_four, native_prefill=native_four,
+                                    valid64_decode=args.from_valid64_prefill)
             exporter(working, fixture, ref, src, cfg, adapted, **options)
     files = [r for r in files_under(working, working) if r['path'] != 'manifest.json']
     save_json(working/'manifest.json', dict(**stamp, files=files))
@@ -303,6 +315,10 @@ def worker(args, action, root, remote):
                 cmd.append(value)
     if action in ('board', 'execute'):
         cmd.extend(board_upload_flags(args))
+    if args.cpu_valid64:
+        cmd.append('--cpu-valid64')
+    if args.cpu_decode_from:
+        cmd.extend(['--cpu-decode-from', str(args.cpu_decode_from.resolve())])
     if args.dump:
         cmd.append('--dump')
     if getattr(args, 'cache_existing_golden', False):
@@ -352,6 +368,13 @@ def worker(args, action, root, remote):
         elif args.gate_probe in ('gdn-export', 'gdn-whole'):
             label = {'compile': '从当前四层 AIR 导出完整 L0 linear attention',
                      'execute': '上板执行完整 L0 linear attention'}[action]
+    if args.from_valid64_prefill and action in ('reference', 'execute', 'board'):
+        label = ('从 valid64 CPU prefill 的 token 和缓存计算四层 decode golden' if action == 'reference'
+                 else '用相同的 valid64 CPU prefill 缓存上板执行四层 decode 并比较')
+    if args.cpu_valid64:
+        label = '在本机分词并填满 64 个有效 token，生成 40 层 CPU golden'
+    if args.phase == 'decode' and (args.cpu_valid64 or args.cpu_decode_from):
+        label = '从已保存的 64-token CPU prefill logits 和逐层缓存续写，最多 16 个新 token'
     print(f'[{directory_name(args.mode, args.phase)}] {label}', flush=True)
     if setup:
         print(f'  加载环境脚本 {script}（{name}）', flush=True)
@@ -410,11 +433,29 @@ def main():
                                  'l0-input-rmsnorm', 'l0-input-rmsnorm-air', 'l0-input-rmsnorm-omc',
                                  'l0-decay-report', 'l0-original-omg', 'l0-dump'), help=argparse.SUPPRESS)
     parser.add_argument('--rmsnorm-air', help='AIR filename in the L0 RMSNorm single-op directory (default: export.air)')
+    cpu_input = parser.add_mutually_exclusive_group()
+    cpu_input.add_argument('--cpu-valid64', action='store_true',
+                           help='generate local 40-layer CPU valid64 prefill, or continue its saved outputs in decode')
+    cpu_input.add_argument('--cpu-decode-from', type=Path, metavar='PREFILL_MANIFEST',
+                           help='continue a specific completed CPU valid64 prefill golden')
+    parser.add_argument('--from-valid64-prefill', action='store_true',
+                        help='compare four decode layers at position 64 using CPU prefill logits and caches')
     a = parser.parse_args()
+    if a.from_valid64_prefill:
+        if (a.mode, a.phase) != ('4', 'decode') or a.gdn_conv not in (None, 'conv2d'):
+            parser.error('--from-valid64-prefill requires --mode 4 --phase decode with grouped Conv2D')
+        a.rmsnorm_patch = True
+        a.gdn_conv = 'conv2d'
+    cpu_golden = a.cpu_valid64 or a.cpu_decode_from
+    if cpu_golden and (a.mode != '40' or a.action not in ('golden', '_reference') or
+                       a.gate_probe or a.dump or a.cache_existing_golden):
+        parser.error('CPU valid64 requires golden --mode 40')
+    if a.cpu_decode_from and a.phase != 'decode':
+        parser.error('--cpu-decode-from requires --phase decode')
     # Keep these settings in artifact manifests so an older AIR cannot silently replace this recipe.
     aligned_prefill = a.mode in ('linear', '4', '40') and a.phase == 'prefill' and not a.no_patch
-    a.shared_gate_fp16_sigmoid = aligned_prefill
-    a.qlinear_scale_fp16 = aligned_prefill
+    a.shared_gate_fp16_sigmoid = aligned_prefill or a.from_valid64_prefill
+    a.qlinear_scale_fp16 = aligned_prefill or a.from_valid64_prefill
     if a.hidden_trace and (a.mode, a.phase) != ('40', 'prefill'):
         parser.error('--hidden-trace requires --mode 40 --phase prefill')
     if a.cache_existing_golden and ((a.mode, a.phase) != ('40', 'prefill')
@@ -479,7 +520,8 @@ def main():
     if a.action == 'plan':
         schedule = groups(a.mode)
         print(json.dumps(dict(directory=slug, mode=a.mode, phase=a.phase, gdn_conv=a.gdn_conv, rows=64 if a.phase == 'prefill' else 1,
-                              prompt='310P YAML prompts[0]', dump=a.dump, hidden_trace=a.hidden_trace, rmsnorm_patch=a.rmsnorm_patch, no_patch=a.no_patch, native_activations=a.native_activations,
+                              prompt='CPU valid64 prefill top1' if a.from_valid64_prefill else '310P YAML prompts[0]',
+                              dump=a.dump, hidden_trace=a.hidden_trace, rmsnorm_patch=a.rmsnorm_patch, no_patch=a.no_patch, native_activations=a.native_activations,
                               silu_only=a.silu_only, softplus_only=a.softplus_only, gdn_silu_only=a.gdn_silu_only,
                               gdn_silu_site=a.gdn_silu_site, all_silu_no_gate_cast=a.all_silu_no_gate_cast,
                               rms_silu_layers=a.rms_silu_layers, rms_silu_token_view=a.rms_silu_token_view,
@@ -497,12 +539,30 @@ def main():
         parser.error('--recovery applies to board --mode layerwise')
     from qwen35_moe_dflash.common.artifacts import output_path
     parent = a.run_root or Path(os.getenv('DECODER_RUN_ROOT', required('AI_RUN_DIR')/'target/tests'))
+    if a.from_valid64_prefill and not a.run_root:
+        parent = parent/'from-valid64-prefill'
+    if cpu_golden:
+        cache = output_path(required('AI_RUN_DIR')/'target/golden'/slug/'valid64-cpu')
+        case = output_path(a.run or (a.run_root/slug if a.run_root else cache))
+        if a.action == 'golden':
+            worker(a, 'reference', case, case)
+        elif a.phase == 'decode':
+            from decoder_cpu_decode_valid64 import generate_decode
+            generate_decode(cache, case, a.cpu_decode_from, *source_config('reference'))
+        else:
+            from decoder_cpu_valid64 import generate
+            generate(cache, case, *source_config('reference'))
+        return 0
     selected = a.run or parent/slug
     root = output_path(selected)
     if selected.name != slug or root.name != slug or selected.is_symlink():
         parser.error(f'case directory must be named {slug}. Set --run-root to change its parent.')
     remote_parent = os.getenv(f'DECODER_{a.artifact.upper()}_REMOTE_ROOT') if a.artifact else None
-    remote = a.remote_run or Path(remote_parent or os.getenv('DECODER_REMOTE_RUN_ROOT', root.parent))/slug
+    upstream_root = remote_parent or os.getenv('DECODER_REMOTE_RUN_ROOT')
+    upstream = Path(upstream_root) if upstream_root else root.parent
+    if upstream_root and a.from_valid64_prefill and not a.run_root and upstream.name != 'from-valid64-prefill':
+        upstream = upstream/'from-valid64-prefill'
+    remote = a.remote_run or upstream/slug
     if not remote.is_absolute() or '..' in remote.parts:
         parser.error('remote case must be an absolute path on the export host')
     native = (a.mode, a.phase) == ('40', 'prefill')
@@ -587,7 +647,7 @@ def main():
                          native_activations=a.native_activations, silu_only=a.silu_only, softplus_only=a.softplus_only,
                          gdn_silu_only=a.gdn_silu_only, gdn_silu_site=a.gdn_silu_site,
                          all_silu_no_gate_cast=a.all_silu_no_gate_cast, physical_convstate=a.physical_convstate,
-                         rms_silu_layers=a.rms_silu_layers, rms_silu_token_view=a.rms_silu_token_view):
+                         from_valid64_prefill=a.from_valid64_prefill, rms_silu_layers=a.rms_silu_layers, rms_silu_token_view=a.rms_silu_token_view):
                 return 1
         else:
             prepare_stage(a, site)

@@ -59,6 +59,9 @@ plan        Print the layers, sequence length and number of OMCs without running
 --physical-convstate  Use the last four physical QKV rows for four-layer T64 ConvState and omit the position control.
                       Defaults to Conv2D and works with any patched activation selection.
 --recovery  Reuse verified completed OMC outputs in layerwise mode when resuming on the same board.
+--cpu-valid64  On the golden host, use 40 CPU layers for a local valid64 prefill or continue it for up to 16 tokens.
+--cpu-decode-from PREFILL_MANIFEST  With golden --mode 40 --phase decode, select the saved CPU prefill.
+--from-valid64-prefill  With --mode 4 --phase decode, compare CPU and CPro at position 64 on shared CPU caches.
 DECODER_ENV may point to a host-local shell configuration file.
 HELP
 }

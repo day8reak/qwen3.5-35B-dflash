@@ -2,6 +2,30 @@
 
 四个执行环境使用同一版代码。在仓库根目录运行以下脚本。环境可以独立部署，也可以两两同机。每台主机的个人配置、可共享安装和传输端点见[环境配置](environment-setup.md)。
 
+## 从 64 个有效 token 的 CPU prefill 定位 decode
+
+78 上首次生成 40 层 CPU prefill 时执行以下命令。脚本在本机分词，保留聊天模板和原问句，在用户消息中重复“世界上最高的山”以补足 64 个有效位置。相同配置再次运行时会检查并复用 `$AI_RUN_DIR/target/golden/40-prefill-t64/valid64-cpu/<版本>/manifest.json` 和保存的状态。
+
+```bash
+bash targets/cpro/scripts/decoder_golden.sh --mode 40 --phase prefill --cpu-valid64
+```
+
+要查看 CPU 整网续写，可运行 `bash targets/cpro/scripts/decoder_golden.sh --mode 40 --phase decode --cpu-valid64`。第一个生成 token 取自 prefill，此后最多做 15 步 decode，遇到 EOS 提前结束。结果保存在 `target/golden/40-decode-t1/valid64-cpu/`。有多个兼容版本时，使用 `--cpu-decode-from "$prefill_manifest"` 选择之前那次 prefill。
+
+### 四层 decode 复用同一份 valid64 prefill 缓存
+
+78 上读取已完成的 40 层 CPU valid64 golden，以位置 63 的 logits top-1 作输入 token。CPU 和 CPro 从同一 token ID 查表，并读取同一份 L0–L2 ConvState、recurrent state 和 L3 K/V。输入清单记录来源 prefill 及八个状态的文件信息。首次 decode 写入位置 64，GDR 的有效长度为 1，attention 可见位置 0–64。CPro 沿用已对齐的 prefill 源码设置，包括显式 ConvState 切片、分组 Conv2D、RoPE 提精度以及 FP16 的 W4 scale 和 shared gate。
+
+```bash
+# 78，CPU golden 和 AIR
+bash targets/cpro/scripts/decoder_prepare.sh --mode 4 --phase decode --from-valid64-prefill
+
+# 35，接收 AIR、编译并执行四层 OMC
+bash targets/cpro/scripts/decoder_run.sh --mode 4 --phase decode --from-valid64-prefill
+```
+
+如果 78 上有多份匹配的 CPU prefill，设置 `CPU_VALID64_PREFILL_MANIFEST` 为所选版本的 `manifest.json`。默认实验目录为 `${DECODER_RUN_ROOT:-$AI_RUN_DIR/target/tests}/from-valid64-prefill/4-decode-t1`。35 上的 `board/comparison.json` 记录最早超阈值的 hidden、各缓存保留检查和本次 prefill 的来源。`board/matrices.csv` 给出 CPU 与 CPro 在 L0–L3 的 hidden、各层状态和 L3 新增 K/V 行上的对比。四层诊断 logits 来自 L3 接输出头。此用例覆盖从 CPU 历史开始的一步 decode，CPro 自身的 prefill→decode 缓存交接需另行验证。
+
 ## 两台机器各执行一次
 
 在 CPU、310P golden 和 CPro AIR 共用的服务器执行

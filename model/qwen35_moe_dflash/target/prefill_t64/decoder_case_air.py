@@ -13,7 +13,7 @@ from ...common.artifacts import files_under, working_directory
 from ...draft.incremental.torch_weight_export import external_weight_export
 from ..layer_probe.common import checked, read_array, save_json
 from ..layer_probe.replay import export_input_identity
-from .chain_air import Head, checkpoint_paths
+from .chain_air import Embedding, Head, checkpoint_paths
 from .decoder_cases import case_name, cpro_input_records, groups, output_names, state_roles
 from .decoder_source import inspect_shared_gates, save_air_source
 from .decoder_four_boundary import data_edges
@@ -24,7 +24,7 @@ from .source_exporter import half_model_preserving_qlinear_scales
 
 
 class DecoderGraph(torch.nn.Module):
-    def __init__(self, blocks, head, group, phase, split, valid_rows):
+    def __init__(self, blocks, head, group, phase, split, valid_rows, embedding=None):
         super().__init__()
         self.blocks = torch.nn.ModuleList(blocks)
         self.head = head
@@ -32,11 +32,17 @@ class DecoderGraph(torch.nn.Module):
         self.prefill = phase == 'prefill'
         self.valid_rows = valid_rows
         self.split = split
+        self.embedding = embedding
+        self.roles = output_names(group, head is not None)
+        if embedding is not None:
+            self.roles.extend(f'hidden_{i}' for i in group[:-1])
 
     def observe_projection(self, module, args, result):
         self.projection = result[0]
 
-    def forward(self, hidden, **feeds):
+    def forward(self, hidden=None, **feeds):
+        if self.embedding is not None:
+            hidden = self.embedding(feeds['input_ids'])
         outputs = {}
         for i, block in zip(self.group, self.blocks):
             if self.prefill and i == self.split:
@@ -53,11 +59,12 @@ class DecoderGraph(torch.nn.Module):
             if len(self.group) == 1:
                 outputs[f'out_proj_{i}'] = self.projection
             outputs.update(zip(roles, pair))
-        outputs[f'hidden_{self.group[-1]}'] = hidden
+            if self.embedding is not None or i == self.group[-1]:
+                outputs[f'hidden_{i}'] = hidden
         if self.head is not None:
             outputs['logits'] = self.head(hidden[:, self.valid_rows-1, :])
         return tuple(torch.ops.decoder_compare.readout(outputs[name], name)
-                     for name in output_names(self.group, self.head is not None))
+                     for name in self.roles)
 
 
 def bind_outputs(graph, converter_edges):
@@ -79,13 +86,13 @@ def bind_outputs(graph, converter_edges):
 
 
 def export_case(dest, fixtures, ref, group, final, blocks, head, exporter, edges, gdn_conv, rmsnorm_patch,
-                shared_gate_fp16_sigmoid=False, qlinear_scale_fp16=False):
+                shared_gate_fp16_sigmoid=False, qlinear_scale_fp16=False, embedding=None):
     rows = 64 if ref['phase'] == 'prefill' else 1
     name = case_name(group)
     linear = sum(i % 4 != 3 for i in group)
     print(f'Export {name}, S={rows}', flush=True)
-    module = DecoderGraph(blocks, head, group, ref['phase'], ref['split_layer'], ref['valid_rows'])
-    names = ['hidden']
+    module = DecoderGraph(blocks, head, group, ref['phase'], ref['split_layer'], ref['valid_rows'], embedding)
+    names = ['input_ids' if embedding is not None else 'hidden']
     if linear:
         names.append('effective_length')
     if linear != len(group):
@@ -120,7 +127,20 @@ def export_case(dest, fixtures, ref, group, final, blocks, head, exporter, edges
     if (set(bindings.values()) != set(args) or set(bindings) !=
             {n.name for n in graph.op if n.type in ('Data', 'RefData')}):
         raise ValueError(f'{name}: export inputs differ from the actual decoder inputs')
-    if set(edges) != set(output_names(group, final)):
+    if embedding is not None:
+        if any(op.type == 'LinearAttentionConvstateUpdate' for op in graph.op):
+            raise ValueError('The valid64 decode requires explicit ConvState history slices')
+        length_edge, = [name + ':0' for name, role in bindings.items() if role == 'effective_length']
+        nodes = {op.name: op for op in graph.op}
+        for gdr_name, row in audit['gdrs'].items():
+            edge = row['inputs']['effective_length']['edge']
+            node = nodes[edge.rsplit(':', 1)[0]]
+            while node.type in ('Identity', 'TensorMove', 'Cast', 'Reshape', 'View', 'Squeeze', 'Unsqueeze'):
+                edge = node.input[0]
+                node = nodes[edge.rsplit(':', 1)[0]]
+            if edge != length_edge:
+                raise ValueError(f'{gdr_name}: expected the shared INT16 decode length input')
+    if set(edges) != set(module.roles):
         raise ValueError(f'{name}: missing converter output identities')
     dump_nodes = {}
     if ref.get('binding', {}).get('dump'):
@@ -188,7 +208,8 @@ def export(root, fixtures, ref, source, config, prepared, *, gdn_conv='conv2d', 
                     dest = Path(tmp_case)/'case'
                     dest.mkdir()
                     export_case(dest, fixtures, ref, group, final, blocks, Head(model) if final else None,
-                                exporter, edges, gdn_conv, rmsnorm_patch, shared_gate_fp16_sigmoid, qlinear_scale_fp16)
+                                exporter, edges, gdn_conv, rmsnorm_patch, shared_gate_fp16_sigmoid, qlinear_scale_fp16,
+                                Embedding(model) if ref.get('from_valid64_prefill') else None)
                     dest.rename(root/case_name(group))
             del blocks, model
     finally:

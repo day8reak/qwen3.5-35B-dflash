@@ -153,7 +153,8 @@ def inspect_shared_gates(graph, layers, *, fp16_sigmoid=False):
 
 
 def export_source(source, dest, *, lookup=False, fold_norm_gamma=False, rmsnorm_patch=False,
-                  shared_gate_fp16_sigmoid=True, qlinear_scale_fp16=True, native_prefill=False, hidden_trace=False):
+                  shared_gate_fp16_sigmoid=True, qlinear_scale_fp16=True, native_prefill=False, hidden_trace=False,
+                  valid64_decode=False):
     """Keep imported helpers beside the run-local model; preserve editable sources."""
     from .decoder_four_silu import remove_activation_views, update_activation_calls
 
@@ -174,6 +175,19 @@ def export_source(source, dest, *, lookup=False, fold_norm_gamma=False, rmsnorm_
     model = remove_activation_views((source/MODELING).read_text())
     model = update_activation_calls(fp16_shared_gate(model, fp16_sigmoid=shared_gate_fp16_sigmoid))
     tree = ast.parse(model)
+    if valid64_decode:
+        forward = _definition(_definition(tree, 'Qwen3_5MoeGatedDeltaNet'), 'forward')
+        gdr = _call(forward, 'torch_npu.npu_chunk_gated_delta_rule')
+        options = {kw.arg: kw for kw in gdr.keywords}
+        options['chunk_size'].value = ast.Constant(1)
+        params = forward.args
+        if any(arg.arg == 'effective_length' for arg in (*params.args, *params.kwonlyargs)):
+            length = 'effective_length'
+        elif params.kwarg:
+            length = f"{params.kwarg.arg}['effective_length']"
+        else:
+            raise ValueError('The CPro GDN forward has no decode effective_length input')
+        options['effective_length'].value = ast.parse(length, mode='eval').body
     configure_qlinear_weight_scale(tree, fp16=qlinear_scale_fp16)
     model = preserve_source(model, ast.unparse(tree))
     if fold_norm_gamma or native_prefill:

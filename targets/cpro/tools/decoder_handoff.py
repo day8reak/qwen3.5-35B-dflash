@@ -80,6 +80,8 @@ def publish(root, role, args):
         header['dump'] = True
     if role == 'golden':
         header['generation'] = uuid.uuid4().hex
+        if getattr(args, 'from_valid64_prefill', False):
+            header['from_valid64_prefill'] = True
     else:
         header['gdn_conv'] = args.gdn_conv
         header.update({name: getattr(args, name) for name in EXPORT_CONTROLS if getattr(args, name, False)})
@@ -218,6 +220,8 @@ def receive(root, remote, role, args):
             raise ValueError(f'{index}: upstream {role} was prepared without --dump')
         if (data['stage'], data['case']) != (role, root.name) or data.get('gdn_conv', args.gdn_conv) != args.gdn_conv:
             raise ValueError(f'{index}: stage, case or GDN convolution mismatch')
+        if role == 'golden' and data.get('from_valid64_prefill', False) != getattr(args, 'from_valid64_prefill', False):
+            raise ValueError(f'{index}: golden comes from a different prefill history')
         if role != 'golden':
             for name in EXPORT_CONTROLS:
                 if data.get(name, False) != getattr(args, name, False):
