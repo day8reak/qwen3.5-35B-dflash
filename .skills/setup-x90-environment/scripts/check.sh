@@ -31,6 +31,33 @@ PY
     stat -c '%n %s bytes' "$case_dir/add.omc"
 }
 
+compile_pytorch() {
+    local env_dir frontend case_dir
+    env_dir=$(realpath -- "$1")
+    frontend=$(realpath -- "$2")/venv/bin/python
+    case_dir=$(realpath -m -- "$3")
+    test -x "$frontend"
+    mkdir -p -- "$(dirname -- "$case_dir")"
+    mkdir -- "$case_dir"
+    cd -- "$case_dir"
+    source "$env_dir/activate.sh" >activate.log 2>&1
+    # Keep the emitter tied to the same public upstream revision as the compiler.
+    TORCH_DEVICE_BACKEND_AUTOLOAD=0 PYTHONPATH="$env_dir/upstream/torch_delegate:$env_dir/upstream${PYTHONPATH:+:$PYTHONPATH}" \
+        "$frontend" "$here/pytorch_add.py" "$4" "$case_dir" >pytorch.log 2>&1
+    export GE_EXTERNAL_WEIGHT=0 TE_PARALLEL_COMPILER="${TE_PARALLEL_COMPILER:-2}"
+    if [[ $4 == air ]]; then
+        test -s add.air
+        # ATC's only graph input is the AIR written by the PyTorch process.
+        atc --framework=1 --model="$case_dir/add.air" --soc_version=KirinX90 --output="$case_dir/add" >atc.log 2>&1
+    else
+        SAVE_AIR=1 cann_lm_compile "$case_dir/ep_json_with_ascend_ir.json" \
+            "$case_dir/weight_info.json" "$case_dir/add" >compile.log 2>&1
+        test -s add.air
+    fi
+    test -s add.omc
+    stat -c '%n %s bytes' "$case_dir/add.air" "$case_dir/add.omc"
+}
+
 run_case() {
     local case_dir serial sdk run_dir remote nonce model_bytes input_bytes exe_bytes
     case_dir=$(realpath -- "$1")
@@ -75,6 +102,8 @@ run_case() {
 
 case "${1:-}:$#" in
     compile:3) compile_case "$2" "$3" ;;
+    pytorch:4) compile_pytorch "$2" "$3" "$4" air ;;
+    pytorch-epair:4) compile_pytorch "$2" "$3" "$4" epair ;;
     board:3) run_case "$2" "$3" ;;
-    *) echo "Usage: check.sh compile ENV_DIR NEW_CASE_DIR | board CASE_DIR HDC_SERIAL" >&2; exit 2 ;;
+    *) echo "Usage: check.sh compile ENV_DIR NEW_CASE_DIR | {pytorch|pytorch-epair} ENV_DIR FRONTEND_DIR NEW_CASE_DIR | board CASE_DIR HDC_SERIAL" >&2; exit 2 ;;
 esac

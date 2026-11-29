@@ -12,11 +12,13 @@ ENV_DIR="$HOME/.local/share/cann-x90/9.3.0"
 CASE_DIR="$HOME/x90-add-case"
 hdc list targets -v
 bash "$SKILL_DIR/scripts/setup.sh" "$ENV_DIR"
-bash "$SKILL_DIR/scripts/check.sh" compile "$ENV_DIR" "$CASE_DIR"
+FRONTEND_DIR="$HOME/.local/share/cann-x90/pytorch-2.9"
+bash "$SKILL_DIR/scripts/setup-pytorch.sh" "$FRONTEND_DIR"
+bash "$SKILL_DIR/scripts/check.sh" pytorch "$ENV_DIR" "$FRONTEND_DIR" "$CASE_DIR"
 bash "$SKILL_DIR/scripts/check.sh" board "$CASE_DIR" "$SN"
 ```
 
-实测设备为 HAD-W32，系统为 OpenHarmony 7.1.0.21。FP16 Add 通过公开 NNRT 的 HIAI_F 后端执行，板端回读的全部 4096 个值与主机参考相同。需要在其他 Codex 工作目录复用时，可将 [skill 目录](.skills/setup-x90-environment) 安装到用户的 Codex skills 目录。
+本例从 [PyTorch 的 Add 模块](.skills/setup-x90-environment/scripts/pytorch_add.py) 导出 AIR，公开版 ATC 读取该文件生成 OMC。实测设备为 HAD-W32，系统为 OpenHarmony 7.1.0.21。FP16 Add 通过公开 NNRT 的 HIAI_F 后端执行，板端回读的全部 4096 个值与主机参考相同。需要在其他 Codex 工作目录复用时，可将 [skill 目录](.skills/setup-x90-environment) 安装到用户的 Codex skills 目录。
 
 ## 模型实现
 

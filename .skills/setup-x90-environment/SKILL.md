@@ -1,11 +1,11 @@
 ---
 name: setup-x90-environment
-description: 在 x86_64 Linux 或 WSL2 配置公开的 CANN 9.3.0 mobile-station Toolkit 和 KirinX90 ops，编译 OMC，经 USB HDC 在 CPro 上运行并校验小图。适用于 X90 纯蓝区环境搭建和连接排障。
+description: 在 x86_64 Linux 或 WSL2 配置公开的 CANN 9.3.0 mobile-station Toolkit 和 KirinX90 ops，从 PyTorch 导出 AIR 并编译 OMC，经 USB HDC 在 CPro 上运行并校验小图。适用于 X90 纯蓝区环境搭建和连接排障。
 ---
 
 # Kirin X90 公开编译与上板环境
 
-把主机安装目录、模型仓库和板端运行目录分别管理。本流程的编译输入是带 Ascend IR 的 epair JSON。HF 权重导出和整模型验证分别按模型需求进行。[官方快速入门](https://gitcode.com/cann/cann-local-lm/blob/master/docs/zh/QUICKSTART.md) · [官方构建指南](https://gitcode.com/cann/cann-local-lm/blob/master/docs/zh/build_guide.md)
+把主机安装目录、模型仓库和板端运行目录分别管理。小图可以从 PyTorch 模型或已有 epair 起步。完整 HF 权重、量化和整网精度分别按模型需求验证。[官方快速入门](https://gitcode.com/cann/cann-local-lm/blob/master/docs/zh/QUICKSTART.md) · [官方构建指南](https://gitcode.com/cann/cann-local-lm/blob/master/docs/zh/build_guide.md)
 
 ## 连接设备
 
@@ -25,16 +25,38 @@ printf '%s\n' "$ASCEND_HOME_PATH" "$SOC_VERSION"
 
 安装脚本按 Toolkit、KirinX90 ops 的顺序装入同一前缀，固定使用公开的 cann-local-lm 源码版本，构建 C++ 编译器。安装记录、venv 和构建依赖均放入 `ENV_DIR`。脚本用私有 mount namespace 隔离安装器对当前用户默认 CANN 路径的写入，所在系统需要支持普通用户创建 user/mount namespace。失败时检查 `ENV_DIR/logs`。若环境已存在，直接激活并用下面的小图验证；选用已有的 CANN 时确认 `ASCEND_HOME_PATH`、`LD_LIBRARY_PATH` 和 `SOC_VERSION=KirinX90` 对应同一套安装。
 
-## 编译、运行与验收
+## 从 PyTorch 导出 AIR、编译并上板
+
+`pytorch` 使用 [PyTorch 模型脚本](scripts/pytorch_add.py) 定义的 `forward(x) = torch.add(x, x)`。导出前端使用独立的 CPU venv，实测为 Python 3.10、PyTorch 2.9.0+cpu 和 Ascend 官方 2.9.0.post9 wheel 中的 TorchAir。需要匹配当前 Python 和主机架构的 wheel。可以通过 `X90_WHEEL_CACHE` 提供本地缓存的这两个官方 wheel。
 
 ```bash
-bash "$SKILL_DIR/scripts/check.sh" compile "$ENV_DIR" "$CASE_DIR"
-# OHOS_NATIVE_SDK 下应有 llvm/bin/clang 和带 NNRT 头文件、库的 sysroot。
-export OHOS_NATIVE_SDK=/path/to/openharmony/native
+FRONTEND_DIR="$HOME/.local/share/cann-x90/pytorch-2.9"
+bash "$SKILL_DIR/scripts/setup-pytorch.sh" "$FRONTEND_DIR"
+bash "$SKILL_DIR/scripts/check.sh" pytorch "$ENV_DIR" "$FRONTEND_DIR" "$CASE_DIR"
+# SN 来自 hdc list targets -v，OHOS_NATIVE_SDK 为带 NNRT 的 native 目录。
 bash "$SKILL_DIR/scripts/check.sh" board "$CASE_DIR" "$SN"
 ```
 
-用例为单输入 `FP16[1,16,16,16]` 的 `Add(x,x)`。编译命令对该无权重图设置 `GE_EXTERNAL_WEIGHT=0`；有外置权重的模型应按自身配置编译并部署 sidecar。输出包括 `add.omc`、输入、期望值、每次上板的输出和日志。脚本检查远端退出码与 8192 字节的输出内容，成功后清理该次板端目录；失败时保留现场用于诊断。
+`torchair.dynamo_export` 在 CPU 上把该模型转换为 `Data → Add → NetOutput`，写出 `add.air`。脚本使用上游 Lite 上下文关闭依赖主机 NPU 的融合，并在文件写出的位置保存 TorchAir 已生成的 GE ModelDef 原始字节。该适配只接受本例的无权重 Add 图。随后单独启动的 ATC 仅从磁盘读取 AIR。
+
+```bash
+atc --framework=1 --model="$CASE_DIR/add.air" --soc_version=KirinX90 --output="$CASE_DIR/add"
+```
+
+板端输入和参考输出由同一个 PyTorch 模型在 CPU 生成。查看 `pytorch.log`、`dynamo.pbtxt`、`atc.log`，以及 `replays/run-*/board.log`、`output.bin`、`compare.log`。实测正确输出的 SHA-256 为 `810234c98d97d6ec79e309a99d958e6df159495d43b9a9f813ad35a34b3f6323`。
+
+## 使用公开 epair 流程
+
+已有 epair 或需要对照上游转换器时，用下面任一命令生成新的用例目录。两种方式均可用上面的 `board` 命令上板。
+
+```bash
+# 从同一 PyTorch 模型经 torch.export、torch_delegate 和官方转换器生成 epair、AIR、OMC。
+bash "$SKILL_DIR/scripts/check.sh" pytorch-epair "$ENV_DIR" "$FRONTEND_DIR" "$CASE_DIR-epair"
+# 仅验证编译器与设备时，使用仓库内置的固定 Add epair。
+bash "$SKILL_DIR/scripts/check.sh" compile "$ENV_DIR" "$CASE_DIR-fixed"
+```
+
+两种小图都使用 `GE_EXTERNAL_WEIGHT=0`，输入为 `FP16[1,16,16,16]`。带外置权重的实际模型需按配置部署对应 sidecar、保持相对路径，并核对输入输出槽位。板端脚本检查退出码、张量 shape 和 dtype，回收输出并逐字节比较，成功后清理本次板端目录。失败时保留该次目录和日志。
 
 在 HAD-W32、`ohos.boot.chiptype=KirinX90`、OpenHarmony 7.1.0.21 上，公开 NNRT 接口枚举到 `HIAI_F`，4096 个 FP16 元素逐字节一致。复现时留意以下实测条件。
 
