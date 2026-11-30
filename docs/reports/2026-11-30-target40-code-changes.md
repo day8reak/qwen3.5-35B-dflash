@@ -1,5 +1,7 @@
 # 40 层 Target 代码改动对照
 
+后续整网优化、1K 输入和 200 个输出的同机实测见[性能优化记录](target40-performance.md)。
+
 截至 2026-11-30，蓝区 CPro 的 40 层 Target 已跑通 Prefill 到 Decode 的连续生成。满 64 个有效 token 的 Prefill 在已实测整网版本上仍有数值偏差。最新注意力修正已逐层上板，并已编入候选整网 OMC，整网精度待复测。
 
 本文比较原始 CPro PyTorch 源码、原始 allops 算子包及蓝区实际使用的实现。Prefill 的物理长度为 64，分别测试 19 和 64 个有效 token。Decode 每次输入 1 个 token。层号从 0 开始。
