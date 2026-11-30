@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Qwen3.5-35B-A3B 主模型在蓝区 CPro 的进展</title>
+<title>Qwen3.5-35B-A3B 主模型进展 · 黄区验证与蓝区适配</title>
 <style>
 :root {color-scheme:light;--ink:#182e3e;--muted:#425b6b;--teal:#146861;--line:#cbd9df}
 * {box-sizing:border-box}
@@ -17,7 +17,15 @@ h1 {font-size:clamp(26px,3.6vw,38px);line-height:1.32;margin:9px 0}
 .content {padding:0 44px 32px}
 section {margin-top:25px}
 h2 {font-size:22px;line-height:1.45;margin-bottom:8px}
-p+p {margin-top:7px}
+h3 {font-size:18px;line-height:1.45;margin:17px 0 5px}
+p+p,details+p {margin-top:7px}
+.milestones {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;list-style:none;padding:0;margin:7px 0 0}
+.milestones li {border-left:2px solid var(--line);padding-left:12px}
+.milestones p {color:var(--muted);font-size:.92em}
+.phase {padding-top:15px;border-top:1px solid var(--line)}
+.phase h2 {padding-left:10px;border-left:4px solid var(--teal)}
+.yellow h2 {border-color:#ac7e27}
+.phase p+details {margin-top:8px}
 blockquote {margin:9px 0 0;padding:9px 15px;background:#edf6f3;border-left:3px solid #438c7b}
 a {color:#145c71;text-underline-offset:.19em}
 .setup-link {font-size:14px;color:var(--muted)}
@@ -34,15 +42,20 @@ code {font:0.93em/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;co
   main {border:0;margin:0}
   header,.content {padding-left:19px;padding-right:19px}
   section {margin-top:21px}
+  .milestones {grid-template-columns:1fr;gap:8px}
   summary .outcome {display:block;margin:3px 0 0 1.05em}
 }
 @page {size:A4;margin:13mm 14mm}
 @media print {
-  body,main {margin:0;border:0;background:white;font-size:10.5pt;line-height:1.48}
+  body,main {margin:0;border:0;background:white;font-size:10pt;line-height:1.4}
   header {padding:3mm 0 3mm;color:var(--ink);background:white;border-top:3pt solid var(--teal);border-bottom:1px solid var(--line)}
   header .project {font-size:9pt;color:var(--teal)}
   h1 {font-size:20pt;margin:1.5mm 0} .lead {color:var(--ink)}
   .content {padding:0} section {margin-top:4mm} h2 {font-size:14pt;margin-bottom:1mm}
+  .milestones {grid-template-columns:repeat(3,minmax(0,1fr));gap:3mm}
+  .phase {padding-top:2mm} .phase h2 {padding-left:2mm}
+  h3 {font-size:11pt;margin:2.4mm 0 .7mm}
+  p+p,details+p,.phase p+details {margin-top:1mm}
   blockquote {margin-top:1.6mm;padding:1.6mm 3mm}
   summary {display:block;list-style:none;padding:1.5mm 0}
   summary::-webkit-details-marker {display:none}
@@ -56,34 +69,51 @@ code {font:0.93em/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;co
 <main>
 <header>
 <p class="project">Qwen3.5-35B-A3B 主模型 · Kirin X90 · <time datetime="2026-11-30">2026 年 11 月 30 日</time></p>
-<h1>40 层主模型已在蓝区 CPro 连续作答</h1>
-<p class="lead">项目目标是在蓝区使用公开工具链，复现黄区环境的量化主模型。CPro 已独立完成从读入提示词到连续生成回答的全过程。当前测试题的 16 个输出 token 与黄区环境逐个一致，完整模型的数值精度仍在验收。</p>
+<h1>40 层主模型进展</h1>
+<p class="lead">黄区已对齐测试问句的首个 token，并建立连续生成的 CPU 参考结果。蓝区沿用这套模型和输入，已在 CPro 上生成相同的 16 个 token，整网精度仍在验收。</p>
 </header>
 <div class="content">
-<section aria-labelledby="board-result">
-<h2 id="board-result">实板回答与精度</h2>
-<p>在“世界上最高的山是什么”这一用例中，CPro 先读完 64 个有效输入单元（token），选出首个 token，再用自己保存的状态连续生成 15 步。</p>
+<section aria-labelledby="plan">
+<h2 id="plan">总体计划</h2>
+<ol class="milestones">
+<li><strong><time datetime="2026-11-30">11 月 30 日</time> · 精度对齐</strong><p>核对 Prefill 状态写回和 Decode 输出，验证连续生成的 token。</p></li>
+<li><strong>精度对齐后 · 蓝区适配</strong><p>在蓝区部署模型，跑通 Prefill 和 Decode。</p></li>
+<li><strong><time datetime="2026-12-30">12 月 30 日</time> · 性能达标</strong><p>在蓝区实测端到端推理性能，按项目性能目标验收。</p></li>
+</ol>
+</section>
+<section class="phase yellow" aria-labelledby="yellow">
+<h2 id="yellow">黄区进展</h2>
+<p>以“世界上最高的山是什么”为测试问句，40 层模型读完提示词（Prefill）后，选出的首个 token 与 CPro 实际输出一致。黄区还保存了 64 个有效 token 的 CPU 参考结果，包括 Prefill 写出的 80 份状态和随后 15 步逐词生成（Decode）的结果，供蓝区逐步核对。</p>
+<details id="yellow-fixes">
+<summary><strong>黄区已解决的问题</strong><span class="outcome">统一输入词向量，修正量化、位置编码和门控精度，恢复模型加载。</span></summary>
+<ul>
+<li><strong>输入与量化。</strong>统一 CPro 和 310P 读取输入词向量的方式。修正 <code>QuantBatchMatmul</code> 的分组缩放系数类型，使 4 位权重按 FP16 读取缩放系数。</li>
+<li><strong>激活、归一化与位置编码。</strong>为 SiLU、Softplus 和 RMSNorm 编写自定义算子。将查询和键的旋转位置编码（RoPE）升至 FP32 计算，再转回后续算子需要的类型。</li>
+<li><strong>递推与专家门控。</strong>将实际有效 token 数传给 GDR 的 <code>effective_length</code>，使补齐位置不参与递推。共享专家门控直接使用 FP16 线性投影结果计算 sigmoid。</li>
+<li><strong>模型加载。</strong>减少导出图中冗余的类型转换（Cast），修复该配置下 OMC 加载失败的问题。</li>
+</ul></details>
+<p class="scope">黄区留下两项问题交给蓝区复核。一是 Prefill 写回的卷积状态能否作为正确的历史输入，二是 Decode 的全注意力层能否在相同历史状态下得到相同输出。</p>
+</section>
+<section class="phase blue" aria-labelledby="blue">
+<h2 id="blue">蓝区进展</h2>
+<p><strong>接续黄区验证。</strong>蓝区沿用黄区已修正的模型代码、量化权重和测试输入，以黄区 CPU 结果为参考，继续验证状态交接和连续生成精度。</p>
+<p>蓝区 Linux 主机已装好公开的 CANN Toolkit 9.3.0 和 KirinX90 算子包，跑通了从 PyTorch 导出 AIR、编译 OMC 到通过 USB 在 CPro 上运行的流程。加法小图的 4,096 个输出全部与 CPU 一致。<a class="setup-link" href="https://github.com/day8reak/qwen3.5-35B-dflash/blob/external/cpro-cann-9.3.0/.skills/setup-x90-environment/SKILL.md">环境配置与小图验证步骤</a></p>
+<h3 id="board-result">实板连续作答</h3>
+<p>40 层 Prefill 和 Decode 已分别编译上板。CPro 读完 64 个有效 token，将自己生成的 80 份状态交给 Decode，连续生成 15 步。首个 token 加上后续 15 个，逐个与黄区参考一致。</p>
 <blockquote>世界上最高的山是<strong>珠穆朗玛峰</strong>（Mount Everest）。</blockquote>
-<p class="scope">单独验证修正后的逐词生成阶段（Decode）时，从 CPU 给出的相同起始状态出发，连续 15 步的全部候选词分数逐位一致，分数和状态共 1,215 项检查全部通过。</p>
-</section>
-<section aria-labelledby="blue">
-<h2 id="blue">蓝区适配进展</h2>
-<p>Linux 主机已安装公开的 CANN Toolkit 9.3.0 和 KirinX90 算子包。从 PyTorch 导出 AIR、编译成 OMC，再通过 USB 将模型送到 CPro 运行。加法小图的 4,096 个输出全部与 CPU 一致，安装和验证步骤已整理成可复用的环境配置 skill。</p>
-<p>40 层主模型已接入黄区环境的模型修改、量化权重和自定义算子。处理提示词（Prefill）与逐词生成分别编译为 OMC，两段之间的 80 份状态已在板端实际传递。 <a class="setup-link" href="https://github.com/day8reak/qwen3.5-35B-dflash/blob/external/cpro-cann-9.3.0/.skills/setup-x90-environment/SKILL.md">蓝区安装与小图验证步骤</a></p>
-</section>
-<section aria-labelledby="fixes" class="fixes">
-<h2 id="fixes">本轮已解决的问题</h2>
+<p class="scope">单独验证修正后的 40 层 Decode 时，从 CPU 参考状态起步，连续 15 步的全词表分数均与 CPU 逐位一致，分数和状态共 1,215 项检查全部通过。</p>
+<h3 id="fixes">蓝区已解决的问题</h3>
 <details id="model-loading">
 <summary><strong>模型导出与权重加载</strong><span class="outcome">两个阶段均已在 CPro 加载完整模型和外置量化权重。</span></summary>
 <ul>
-<li><strong>PyTorch 入口。</strong>将黄区环境的模型和导出修改应用到 CPro 源码，统一 CPro 与 310P 精度对照的输入词向量取数路径。蓝区主机使用 CPU 生成量化参数。</li>
-<li><strong>OMC 打包。</strong>减少冗余类型转换（Cast），修正编译任务绑定的算子入口，以及外置常量（FileConstant）在权重文件中的偏移。核对 87 个输入、81 个输出。</li>
+<li><strong>PyTorch 入口。</strong>将黄区的模型和导出修改应用到 CPro 源码，在蓝区主机用 CPU 生成量化参数。</li>
+<li><strong>OMC 打包。</strong>修正蓝区编译任务绑定的算子入口，以及外置常量（FileConstant）在权重文件中的偏移。核对 87 个输入、81 个输出。</li>
 <li><strong>上板对照。</strong>把 ATC 编译的修正内核接回完整 Decode 模型。用控制图比较直接编译和重新链接两种打包方式，240 份板端输出逐字节相同。</li>
 </ul></details>
 <details id="quant-projections">
 <summary><strong>量化矩阵乘与词表输出</strong><span class="outcome">前四层在两种输入长度下各通过 13 项检查，末位置全词表分数逐位一致。</span></summary>
 <ul>
-<li><strong>量化线性层 QLinear。</strong>修正 <code>QuantBatchMatmul</code> 的分组缩放系数类型，以 FP16 读取 4 位权重的缩放系数。重写投影算子的累加路径，8 位激活与 4 位权重每 256 项先做 INT32 点积，再以 FP32 乘缩放系数并逐组累加，最后写为 FP16。</li>
+<li><strong>量化线性层 QLinear。</strong>沿用黄区的 FP16 分组缩放系数，重写蓝区投影算子的累加路径，8 位激活与 4 位权重每 256 项先做 INT32 点积，再以 FP32 乘缩放系数并逐组累加，最后写为 FP16。</li>
 <li><strong>专家分组矩阵乘。</strong>Prefill 的 <code>X90RoutedGmmFp32</code> 与 Decode 的 <code>X90DecodeRoutedGmmFp32</code> 按同一规则完成上下投影。第 0 层的一组实测上投影有 524,288 个输出，修正前有 181,796 个与 CPU 不同，修正后全部一致。</li>
 <li><strong>词表输出层。</strong>使用 <code>X90ExactLmHead</code> 按参考顺序完成末位置的量化投影。四层实板模型分别输入 19 和 64 个有效 token，末个有效位置的 248,320 个候选词分数均与 CPU 逐位相同。</li>
 </ul></details>
@@ -91,14 +121,14 @@ code {font:0.93em/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;co
 <summary><strong>卷积状态与注意力缓存</strong><span class="outcome">两种长度的前三层卷积缓存已对齐，第 3 层解码首步的注意力输出和两份缓存也已对齐。</span></summary>
 <ul>
 <li><strong>卷积状态写回。</strong>PyTorch 模型将旧状态和本批输入拼接，显式取卷积窗口末四行写回。19 和 64 个有效 token 下，第 0、1、2 层的缓存都与 CPU 逐位相同。层号从 0 开始。</li>
-<li><strong>位置编码与缓存更新。</strong>将查询和键的旋转位置编码（RoPE）升至 FP32 计算，再转换回后续算子要求的类型。<code>X90PagedCacheUpdate</code> 按当前位置更新键和值缓存（K/V），保留未写位置。修正全注意力 <code>AdnFusedInferAttention</code> 对全屏蔽补齐行的处理，将这类行的输出置零。</li>
+<li><strong>位置编码与缓存更新。</strong>沿用黄区的 FP32 旋转位置编码。<code>X90PagedCacheUpdate</code> 按当前位置更新键和值缓存（K/V），保留未写位置。修正全注意力 <code>AdnFusedInferAttention</code> 对全屏蔽补齐行的处理，将这类行的输出置零。</li>
 <li><strong>固定输入验证。</strong>给第 3 层相同的查询和历史缓存，连续两次独立上板。首个解码位置的 4,096 个注意力输出、更新后的 K/V 各 1,048,576 个元素均与 CPU 逐位一致。</li>
 </ul></details>
 <details id="expert-routing">
 <summary><strong>专家选择与加权汇总</strong><span class="outcome">40 层共 120 组实板输入，选中的专家及其权重全部与 CPU 一致。</span></summary>
 <ul>
 <li><strong>路由算子。</strong>在 <code>X90MainRouter</code> 中按 CPU 参考的 FP32 指数及舍入顺序，对全部 256 个专家计算 softmax，再选出权重最高的 8 个并归一化。</li>
-<li><strong>专家输出。</strong><code>X90WeightedExpertSum</code> 按选中专家的槽位顺序用 FP32 加权汇总。共享专家门控则使用 FP16 线性投影的结果计算 sigmoid，使门控输入的精度与黄区环境一致。</li>
+<li><strong>专家输出。</strong><code>X90WeightedExpertSum</code> 按选中专家的槽位顺序用 FP32 加权汇总。共享专家门控沿用黄区的 FP16 输入。</li>
 </ul></details>
 <details id="normalization">
 <summary><strong>归一化导致量化值跳变</strong><span class="outcome">修正 RMSNorm 后，6,640 行真实 Prefill 输入的单算子实板复测全部对齐。</span></summary>
@@ -110,14 +140,12 @@ code {font:0.93em/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;co
 <summary><strong>连续生成末步分数偏离</strong><span class="outcome">修正第 6 层历史状态更新后，从相同参考状态起步，连续 15 步的全词表分数逐位一致。</span></summary>
 <ul>
 <li><strong>误差定位。</strong>第 15 步曾选对词，但全词表分数的相对误差为 8.83%。固定其余 79 份板端状态，只将第 6 层递推状态换为 CPU 值，该步 248,320 个分数全部恢复一致。</li>
-<li><strong>GDR 递推与 SiLU 门控。</strong>在 PyTorch 入口传入真实有效长度 <code>effective_length</code>。<code>X90FloatGateGdr</code> 按 token 顺序用 FP32 更新递推状态，最后才转换输出精度。<code>TargetGdnGateTable</code> 按 FP16 输入查取与 PyTorch 对齐的 SiLU 门控值。</li>
+<li><strong>GDR 递推与 SiLU 门控。</strong>沿用黄区传入的真实有效长度。<code>X90FloatGateGdr</code> 按 token 顺序用 FP32 更新递推状态，最后才转换输出精度。<code>TargetGdnGateTable</code> 按 FP16 输入查取与 PyTorch 对齐的 SiLU 门控值。</li>
 <li><strong>Softplus 衰减系数。</strong>重写 <code>X90GdrDecayFp32</code> 中的 Softplus，按参考顺序计算指数和对数，并修正最后一次补偿求和的 FP32 舍入。修正后的 Prefill 算子用 30 个递推层、两种长度的真实输入上板，122,880 个衰减系数全部与 CPU 逐位相同。</li>
 </ul></details>
-</section>
-<section aria-labelledby="risks">
-<h2 id="risks">剩余风险与验收安排</h2>
-<p>40 层 Prefill 在两种长度下均选对首个 token。19 个有效 token 时，30 份卷积缓存与 CPU 逐位相同。满长输入的深层精度仍待整网复测。最新的分段实测中，修正后的第 4 至 7 层接入 CPro 前四层的真实输出，在两种长度下，每层传给下一层的有效位置数值均与 CPU 逐位一致。</p>
-<p id="plan"><strong>下一步</strong>　用修正后的整网复测这两种长度，再把 CPro 生成的全部 80 份状态交给 Decode，逐步核对分数和缓存。随后增加提示词和回答长度，测量首词等待时间与生成速度。性能验收目标为 12 月 30 日。</p>
+<h3 id="risks">剩余风险与验收安排</h3>
+<p>19 个有效 token 时，40 层 Prefill 的 30 份卷积缓存均已与 CPU 逐位对齐。输入延长到 64 个有效 token 后，最新分段验证中第 4 至 7 层传给下一层的数值也已对齐，第 7 层写入的键缓存仍有一个 FP16 值不同。</p>
+<p><strong>下一步</strong>用修正后的 40 层 Prefill 复测两种输入长度，再将板端生成的全部 80 份状态交给 Decode，逐步核对分数和缓存。通过后扩展提示词和生成长度，实测首词等待时间和生成速度。</p>
 </section>
 </div>
 </main>
