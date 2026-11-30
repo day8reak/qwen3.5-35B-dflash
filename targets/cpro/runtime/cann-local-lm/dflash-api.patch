@@ -1,0 +1,196 @@
+diff --git a/cann_local_lm/engine/api/cpp/dflash.h b/cann_local_lm/engine/api/cpp/dflash.h
+new file mode 100644
+index 0000000..81e5ab2
+--- /dev/null
++++ b/cann_local_lm/engine/api/cpp/dflash.h
+@@ -0,0 +1,70 @@
++#pragma once
++
++#include "api/cpp/types.h"
++#include "infra/status.h"
++
++#include <array>
++#include <cstddef>
++#include <functional>
++#include <memory>
++#include <vector>
++
++namespace cann_local_lm::engine {
++
++inline constexpr std::size_t kDFlashBlockSize = 16;
++
++// One uncommitted Target invocation. Row i predicts the token AFTER input row i.
++// CommitPrefix must preserve exactly the first input_rows of Target KV, GDN,
++// convolution history and all eight feature taps. Discard the tentative suffix.
++// The destructor discards any open transaction, including after a failed commit.
++class DFlashVerification {
++public:
++    virtual ~DFlashVerification() = default;
++    virtual Status CommitPrefix(std::size_t input_rows) = 0;
++};
++
++// One isolated request. Its destruction releases Target and Draft state. Draft
++// may cache the committed prompt/features, but must not persist speculative rows.
++class DFlashRequest {
++public:
++    virtual ~DFlashRequest() = default;
++    virtual Status Propose(TokenId anchor, std::size_t proposal_count, TokenId* proposals) = 0;
++    // Use the committed state as the initial state. inputs[0] is the anchor.
++    // Fill next_ids[0..input_rows), one greedy Target ID for each causal row.
++    virtual Status Verify(const TokenId* inputs, std::size_t input_rows, TokenId* next_ids,
++                          std::unique_ptr<DFlashVerification>* verification) = 0;
++};
++
++class DFlashBackend {
++public:
++    virtual ~DFlashBackend() = default;
++    virtual std::size_t ContextCapacity() const noexcept = 0;
++    virtual std::size_t VocabularySize() const noexcept = 0;
++    // Execute Target prefill and retain its eight prompt taps. Return the first
++    // greedy ID as soon as it is ready. Draft priming may be deferred to Propose.
++    virtual Status Prefill(const std::vector<TokenId>& prompt, TokenId* first_id,
++                           std::unique_ptr<DFlashRequest>* request) = 0;
++};
++
++struct DFlashTokenOptions {
++    std::size_t max_new_tokens = 200;
++    std::vector<TokenId> stop_token_ids = {248044, 248046};
++};
++
++struct DFlashTokenResult {
++    std::vector<TokenId> token_ids;
++    FinishReason finish_reason = FinishReason::Error;
++    std::size_t draft_calls = 0;
++    std::size_t verify_calls = 0;
++    std::size_t proposed_tokens = 0;
++    std::size_t accepted_proposals = 0;
++};
++
++// Strict greedy token-level entry point. on_token runs synchronously, in order,
++// after the corresponding Target decision is committed. stop IDs are included.
++// On failure, result contains only previously published tokens and reason Error.
++Status GenerateDFlashTokens(DFlashBackend& backend, const std::vector<TokenId>& prompt_ids,
++                            const DFlashTokenOptions& options, DFlashTokenResult* result,
++                            const std::function<void(TokenId)>& on_token = {});
++
++} // namespace cann_local_lm::engine
+diff --git a/cann_local_lm/engine/dflash/CMakeLists.txt b/cann_local_lm/engine/dflash/CMakeLists.txt
+new file mode 100644
+index 0000000..3c6f344
+--- /dev/null
++++ b/cann_local_lm/engine/dflash/CMakeLists.txt
+@@ -0,0 +1,8 @@
++cmake_minimum_required(VERSION 3.16)
++project(cann_lm_dflash LANGUAGES CXX)
++add_library(cann_lm_dflash STATIC generate.cpp)
++target_compile_features(cann_lm_dflash PUBLIC cxx_std_17)
++target_include_directories(cann_lm_dflash PUBLIC
++    "${CMAKE_CURRENT_SOURCE_DIR}/.."
++    "${CMAKE_CURRENT_SOURCE_DIR}/../backend/api")
++set_target_properties(cann_lm_dflash PROPERTIES POSITION_INDEPENDENT_CODE ON)
+diff --git a/cann_local_lm/engine/dflash/generate.cpp b/cann_local_lm/engine/dflash/generate.cpp
+new file mode 100644
+index 0000000..453fa3c
+--- /dev/null
++++ b/cann_local_lm/engine/dflash/generate.cpp
+@@ -0,0 +1,100 @@
++#include "api/cpp/dflash.h"
++
++#include <algorithm>
++#include <limits>
++
++namespace cann_local_lm::engine {
++
++Status GenerateDFlashTokens(DFlashBackend& backend, const std::vector<TokenId>& prompt_ids,
++                            const DFlashTokenOptions& options, DFlashTokenResult* result,
++                            const std::function<void(TokenId)>& on_token)
++{
++    if (!result || &prompt_ids == &result->token_ids || &options.stop_token_ids == &result->token_ids)
++        return Status::INVALID_ARGUMENT;
++    *result = {};
++    const auto capacity = backend.ContextCapacity();
++    const auto vocab = backend.VocabularySize();
++    const auto valid = [vocab](TokenId id) { return id < vocab; };
++    const auto stop = [&options](TokenId id) {
++        return std::find(options.stop_token_ids.begin(), options.stop_token_ids.end(), id) != options.stop_token_ids.end();
++    };
++    if (vocab == 0 || vocab > std::numeric_limits<TokenId>::max() || prompt_ids.empty() ||
++        prompt_ids.size() > capacity || options.max_new_tokens == 0 ||
++        options.max_new_tokens - 1 > capacity - prompt_ids.size() ||
++        !std::all_of(prompt_ids.begin(), prompt_ids.end(), valid) ||
++        !std::all_of(options.stop_token_ids.begin(), options.stop_token_ids.end(), valid))
++        return Status::INVALID_ARGUMENT;
++
++    const auto publish = [&](TokenId id) {
++        result->token_ids.push_back(id);
++        if (on_token)
++            on_token(id);
++    };
++    try {
++        TokenId anchor = std::numeric_limits<TokenId>::max();
++        std::unique_ptr<DFlashRequest> request;
++        auto status = backend.Prefill(prompt_ids, &anchor, &request);
++        if (!status.ok())
++            return status;
++        if (!request || !valid(anchor))
++            return Status::FAILURE;
++        publish(anchor);
++
++        std::array<TokenId, kDFlashBlockSize> inputs, next;
++        while (result->token_ids.size() < options.max_new_tokens && !stop(anchor)) {
++            const auto remaining = options.max_new_tokens - result->token_ids.size();
++            const auto proposed = std::min(kDFlashBlockSize - 1, remaining - 1);
++            inputs.fill(std::numeric_limits<TokenId>::max());
++            inputs[0] = anchor;
++            if (proposed) {
++                ++result->draft_calls;
++                status = request->Propose(anchor, proposed, inputs.data() + 1);
++                if (!status.ok())
++                    return status;
++                if (!std::all_of(inputs.begin() + 1, inputs.begin() + 1 + proposed, valid))
++                    return Status::FAILURE;
++                result->proposed_tokens += proposed;
++            }
++
++            // A draft EOS can still be rejected. Verify through the row that
++            // predicts it, without ever feeding that EOS or its suffix to Target.
++            const auto first_stop = std::find_if(inputs.begin() + 1, inputs.begin() + 1 + proposed, stop);
++            const bool draft_stops = first_stop != inputs.begin() + 1 + proposed;
++            const std::size_t rows = static_cast<std::size_t>(first_stop - inputs.begin());
++            next.fill(std::numeric_limits<TokenId>::max());
++            std::unique_ptr<DFlashVerification> verification;
++            ++result->verify_calls;
++            status = request->Verify(inputs.data(), rows, next.data(), &verification);
++            if (!status.ok())
++                return status;
++            if (!verification || !std::all_of(next.begin(), next.begin() + rows, valid))
++                return Status::FAILURE;
++
++            std::size_t publish_count = 0;
++            std::size_t accepted = 0;
++            while (publish_count < rows) {
++                const auto index = publish_count++;
++                const bool has_proposal = index + 1 < rows || draft_stops;
++                if (!has_proposal || next[index] != inputs[index + 1])
++                    break;
++                ++accepted;
++                if (stop(next[index]))
++                    break;
++            }
++            status = verification->CommitPrefix(publish_count);
++            if (!status.ok())
++                return status;
++            verification.reset();
++            result->accepted_proposals += accepted;
++            for (std::size_t i = 0; i < publish_count; ++i)
++                publish(next[i]);
++            anchor = next[publish_count - 1];
++        }
++        result->finish_reason = stop(anchor) ? FinishReason::StopToken : FinishReason::MaxTokens;
++        return Status::SUCCESS;
++    } catch (...) {
++        return Status::FAILURE;
++    }
++}
++
++} // namespace cann_local_lm::engine
