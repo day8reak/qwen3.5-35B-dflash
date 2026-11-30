@@ -92,7 +92,7 @@ code {font:0.93em/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;co
 <li><strong>递推与专家门控。</strong>将实际有效 token 数传给 GDR 的 <code>effective_length</code>，使补齐位置不参与递推。共享专家门控直接使用 FP16 线性投影结果计算 sigmoid。</li>
 <li><strong>模型加载。</strong>减少导出图中冗余的类型转换（Cast），修复该配置下 OMC 加载失败的问题。</li>
 </ul></details>
-<p class="scope">黄区留下两项问题交给蓝区复核。一是 Prefill 写回的卷积状态能否作为正确的历史输入，二是 Decode 的全注意力层能否在相同历史状态下得到相同输出。</p>
+<p class="scope">黄区明确了两项待验证问题。一是 Prefill 写回的卷积状态能否作为正确的历史输入，二是 Decode 的全注意力层能否在相同历史状态下得到相同输出。</p>
 </section>
 <section class="phase blue" aria-labelledby="blue">
 <h2 id="blue">蓝区进展</h2>
@@ -121,7 +121,7 @@ code {font:0.93em/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;co
 <summary><strong>卷积状态与注意力缓存</strong><span class="outcome">两种长度的前三层卷积缓存已对齐，第 3 层解码首步的注意力输出和两份缓存也已对齐。</span></summary>
 <ul>
 <li><strong>卷积状态写回。</strong>PyTorch 模型将旧状态和本批输入拼接，显式取卷积窗口末四行写回。19 和 64 个有效 token 下，第 0、1、2 层的缓存都与 CPU 逐位相同。层号从 0 开始。</li>
-<li><strong>位置编码与缓存更新。</strong>沿用黄区的 FP32 旋转位置编码。<code>X90PagedCacheUpdate</code> 按当前位置更新键和值缓存（K/V），保留未写位置。修正全注意力 <code>AdnFusedInferAttention</code> 对全屏蔽补齐行的处理，将这类行的输出置零。</li>
+<li><strong>位置编码与缓存更新。</strong>沿用黄区的 FP32 旋转位置编码。<code>X90PagedCacheUpdate</code> 按当前位置更新键和值缓存（K/V），保留未写位置。修正全注意力 <code>AdnFusedInferAttention</code> 对全屏蔽补齐行的处理，将这类行的输出置零。针对满长输入下第 7 层键缓存的舍入偏差，修正查询和键的归一化计算。实板复测第 4 至 7 层后，两种输入长度的有效输出和八份状态均与 CPU 逐位一致。</li>
 <li><strong>固定输入验证。</strong>给第 3 层相同的查询和历史缓存，连续两次独立上板。首个解码位置的 4,096 个注意力输出、更新后的 K/V 各 1,048,576 个元素均与 CPU 逐位一致。</li>
 </ul></details>
 <details id="expert-routing">
@@ -144,7 +144,7 @@ code {font:0.93em/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;co
 <li><strong>Softplus 衰减系数。</strong>重写 <code>X90GdrDecayFp32</code> 中的 Softplus，按参考顺序计算指数和对数，并修正最后一次补偿求和的 FP32 舍入。修正后的 Prefill 算子用 30 个递推层、两种长度的真实输入上板，122,880 个衰减系数全部与 CPU 逐位相同。</li>
 </ul></details>
 <h3 id="risks">剩余风险与验收安排</h3>
-<p>19 个有效 token 时，40 层 Prefill 的 30 份卷积缓存均已与 CPU 逐位对齐。输入延长到 64 个有效 token 后，最新分段验证中第 4 至 7 层传给下一层的数值也已对齐，第 7 层写入的键缓存仍有一个 FP16 值不同。</p>
+<p>19 个有效 token 时，40 层 Prefill 的 30 份卷积缓存均已与 CPU 逐位对齐。最新的四层分段复测也已通过。整网仍需验证两种输入长度下的全部状态，以及这些状态对后续生成的影响。</p>
 <p><strong>下一步</strong>用修正后的 40 层 Prefill 复测两种输入长度，再将板端生成的全部 80 份状态交给 Decode，逐步核对分数和缓存。通过后扩展提示词和生成长度，实测首词等待时间和生成速度。</p>
 </section>
 </div>
