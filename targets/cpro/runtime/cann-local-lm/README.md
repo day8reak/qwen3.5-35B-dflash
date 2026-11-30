@@ -21,3 +21,18 @@ cmake --build "$DFLASH_BUILD"
 Target40 V23 与六层 Draft 的首轮已经在同一台 CPro、同一次请求中跑通。输入有 1,024 个有效 token。Target 通过引擎的 `ModelExecutor::Forward` 运行，第一个输出为 248068。八个分段图分别从本次输入计算第 1、6、11、16、22、27、32、37 层的条件特征，每组 16 个 T64 块。分段覆盖的 76 份最终状态与本次整网 Prefill 对应的设备缓冲逐字节一致。
 
 把输出上限设为 3 时，六层 Draft 提出 1710，Target 首行给出 198。适配器恢复提交前的状态，只重放保留的输入行，下一步得到 90700。流式输出 `[248068, 198, 90700]` 与普通贪心解码一致。本次验证使用串行 T1 校验和分段提示特征采集，200-token 多轮生成、批量校验及 DFlash 速度仍待验收。
+
+## Target 的带宽对照
+
+`ohos/` 是针对上述引擎版本的独立 OHOS 构建入口。程序沿用引擎的 EXTREME 计算档。设置 `CANN_LM_X90_DEFAULT_BAND=1` 时，构建产物将 HIGH 带宽请求传为 UNSET，由设备选择带宽。用相同动态库将此变量设为 0 即可复测对照组。支持 Target40 V23 的引擎适配及配套图、权重应已就绪。
+
+```bash
+engine="$CANN_LOCAL_LM/cann_local_lm/engine"
+cmake -S targets/cpro/runtime/cann-local-lm/ohos -B "$BOARD_BUILD" \
+    -DCANN_ENGINE_ROOT="$engine" -DCMAKE_TOOLCHAIN_FILE="$engine/ohos/ohos.toolchain.cmake" \
+    -DOHOS_SDK_NATIVE="$OHOS_SDK_NATIVE" -DCMAKE_BUILD_TYPE=Release \
+    -DMIRROR_THIRD_PARTY=ON -DCANN_3RD_LIB_PATH="$CANN_3RD_LIB_PATH"
+cmake --build "$BOARD_BUILD" --target cann_lm_engine
+```
+
+四次 1K/200-token 请求的首字、换图和两种吞吐口径见[整网性能记录](../../../../docs/reports/target40-performance.md)。

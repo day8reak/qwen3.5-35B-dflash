@@ -69,13 +69,32 @@ V22 和 V23 的 EXTREME 档采集各覆盖 16 个块、39,152 次设备调用。
 | Draft 提示词缓存 | 抽取只产生六层 K/V 的投影，填好前缀后再跑正常 proposal。 | 缓存准备加装入 258.23–260.99 → 30.41–31.11 ms | 64-token 前缀，各 2 次；12 份 K/V 和 15 个候选 ID 一致。 |
 | Target 权重部署 | 在设备上复用已验证的相同权重片段，补传差异后重组完整权重包。 | 17.87 GiB 权重中，USB 只补传 99.03 MiB | 权重复用率 99.46%，组装后校验完整文件。该项节省部署传输。 |
 
-实际整网入口为自编译的板端 runner。OpenHarmony NNRT 加载 OMC 并选择 HIAI_F，HiAI 加载外置权重。每个 Prefill 块和每个 Decode token 通过 OH_NNExecutor_RunSync 提交，CPU 处理状态绑定与贪心选词。逐算子数据来自 HiAI profiling。
+上述 V10–V23 图版本的整网入口为自编译的板端 runner。OpenHarmony NNRT 加载 OMC 并选择 HIAI_F，HiAI 加载外置权重。每个 Prefill 块和每个 Decode token 通过 OH_NNExecutor_RunSync 提交，CPU 处理状态绑定与贪心选词。逐算子数据来自 HiAI profiling。
 
 可复用的选型、验证与计时方法见 [X90 算子与调用优化 skill](../../.skills/optimize-x90-operators/SKILL.md)。
+
+## cann-local-lm 引擎的带宽设置
+
+同一台 KirinX90 使用同一个引擎动态库、同一套 V23 图和权重。计算档固定为 EXTREME，带宽在 HIGH 与 UNSET 之间切换。按 UNSET、HIGH、HIGH、UNSET 顺序运行四次，关闭 profiling。每次由引擎分词得到相同的 1,024 个 ID，解码输出的 200 个 ID 均与 V23 的严格贪心对照一致。
+
+| 执行顺序 | 带宽 | 首字 | Prefill → Decode 换图 | 稳态 Decode | 含换图的吐字速度 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | UNSET | 12.522 s | 9.837 s | 8.456 token/s | 5.963 token/s |
+| 2 | HIGH | 36.568 s | 13.393 s | 3.289 token/s | 2.693 token/s |
+| 3 | HIGH | 35.840 s | 9.770 s | 3.466 token/s | 2.962 token/s |
+| 4 | UNSET | 12.580 s | 10.050 s | 8.744 token/s | 6.066 token/s |
+
+首字计时从引擎开始处理文本至第一个贪心 ID，开始时 Prefill 图已加载。两张图独立加载约 19 GB 外置权重，这台板的同时装载路径在载入 Decode 时触发 HiAI 内存检查。此处调用 `ModelExecutor`，在首字后释放 Prefill、保留 80 份状态，再装入 Decode。稳态吞吐按后续 199 个输出除以 Decode 就绪后的时间计算，含换图吞吐覆盖首字之后的换图和生成。HIGH 带宽搭配 EXTREME 计算时，设备日志报告组合值 304 不受支持。两轮 UNSET 的首字仍超过 2.3 秒，含换图的吞吐仍低于 13 token/s。
+
+两档各自采集了完整请求的逐算子 profiling。每档均有 16 次 Prefill、39,152 个算子事件和 199 次 Decode、455,113 个算子事件。HIGH → UNSET 的 Prefill 设备耗时之和从 35.102 降至 11.960 秒，Decode 从 49.269 降至 16.794 秒。UNSET 下 Prefill 的前三项是 MoE 专家矩阵乘 2.968 秒、GDR 1.974 秒和全注意力 1.830 秒。Decode 的前三项是 MoE 专家矩阵乘 4.256 秒、量化线性投影 3.340 秒和词表头 1.857 秒。算子总和与请求墙钟分别统计。
+
+用独立构建入口生成的带宽适配库又复测了一次，输出 200 个 ID 全部一致。首字 12.517 秒，换图 10.189 秒，稳态 8.725 token/s，含换图 6.031 token/s。199 个 Decode 步平均在 `ModelExecutor::Forward` 内花费 112.816 ms，主机贪心选词为 1.775 ms。
 
 ## 精度范围
 
 在 64 个有效 token 的独立 CPU 用例上，Prefill 全词表 logits 余弦为 0.995976，接板端状态的首步 Decode 为 0.995409，连续生成的 16 个 token 与 CPU 一致。200-token 测试以优化前的板端输出为对照。
 独立 1K CPU 自回归对照共归档 33 个输出。前 27 个 ID 相同，第 28 个在相同 token 前缀上首次分叉，CPU 选 318，板端选 3447。Prefill 全词表余弦为 0.978570。
+
+同一 1K 输入的 80 份 Prefill 终态已按层对照独立 CPU。第 0 层的卷积与递归状态以及第 1 层的卷积状态逐元素一致。第 1 层递归状态已有 68,208 / 524,288 个 FP16 值不同，最大绝对差为 0.001953125。对 1,024 个有效位置，第 3 层 K/V 的余弦分别为 0.995104 和 0.994855。八组提示特征中有两组可直接对应现有 CPU 层末快照。第 11、27 层对全体 token 的 hidden 余弦分别为 0.995643 和 0.976355。这些值描述误差出现的位置，具体算子的归因仍需相同层输入的重放。
 
 后续每个通过整网回归的版本在表中追加一行，并在同一输入上复测整网指标。
