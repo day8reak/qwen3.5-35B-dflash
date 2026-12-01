@@ -162,5 +162,51 @@
       "answer": "蓝",
       "eos": true
     }
+  },
+  "device_memory": {
+    "source": "KirinX90 /proc/meminfo MemAvailable, KiB. Dedicated replay including model loading and inference. Host WSL excluded.",
+    "prefill": {
+      "device": "KirinX90 CPro",
+      "valid_input_tokens": 1024,
+      "stages": 10,
+      "completed_trials": 3,
+      "logits_equal": true,
+      "instrument": "device /proc/meminfo, target sample interval 0.25 s; system-wide available RAM",
+      "samples": 85,
+      "observed_max_interval_s": 0.4400000000023283,
+      "total_kib": 32679528,
+      "available_before_kib": 25535488,
+      "minimum_available_kib": 4356096,
+      "minimum_available_when_loaded_kib": 4356096,
+      "swap_free_before_kib": 50241012,
+      "minimum_swap_free_kib": 50003408,
+      "after_kib": 13264896,
+      "lowest_sample": {
+        "uptime_s": 200202.65,
+        "loaded_sections": 10,
+        "completed_trials": 1,
+        "total_kib": 32679528,
+        "available_kib": 4356096,
+        "swap_free_kib": 50036244,
+        "cma_free_kib": 606092
+      }
+    },
+    "decode": {
+      "total_kib": 32679528,
+      "available_before_kib": 25851904,
+      "minimum_available_when_running_kib": 6333440,
+      "available_drop_kib": 19518464,
+      "available_after_kib": 6559744,
+      "running_samples": 76,
+      "nominal_sleep_s": 0.25,
+      "maximum_sample_gap_s": 0.44,
+      "maximum_observed_runner_hwm_kib": 103068,
+      "config": "prefill-candidate",
+      "valid_input_tokens": 1024,
+      "stage": "Decode",
+      "verified_tokens": 199,
+      "model_residency": "separate Decode process; includes model and weight load",
+      "source": "device /proc/meminfo, runner /proc/PID/status"
+    }
   }
 }
