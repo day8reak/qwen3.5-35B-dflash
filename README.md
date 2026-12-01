@@ -2,9 +2,9 @@
 
 本分支从 `main` 建立，在 Linux 主机上使用公开的 CANN Toolkit 9.3.0 mobile-station、KirinX90 ops 和 OpenHarmony Native SDK，经 USB HDC 把 OMC 部署到 CPro。主机安装、WSL2 USB 恢复与设备回读均记录在 [X90 环境配置 skill](.skills/setup-x90-environment/SKILL.md)。[上游快速入门](https://gitcode.com/cann/cann-local-lm/blob/master/docs/zh/QUICKSTART.md)
 
-## 40 层 Target 的 1K 实测（2026-12-01）
+## 40 层 Target 的 1K 性能（2026-12-01）
 
-蓝区 CPro，单请求，1,024 个有效输入 token，贪心输出 200 个 token。采用混合精度全注意力 Prefill 后，原生预热首字为 **7.58–7.60 s**，cann-local-lm 四次实测为 **7.62–7.66 s**。最近两次引擎复跑中，Decode 就绪后为 **9.72–9.78 token/s**，从首字起计入换图后为 **6.35–6.36 token/s**。精确配置的原生 Decode 为 **11.35 token/s**。两种配置的计时和精度对照见 [40 层 Target 性能报告](docs/reports/target40-performance.md)。
+蓝区 CPro 以 `model_run_tool` 的 1,024-token 单 Prefill 时延和单步 Decode 时延验收，当前工具测量待补。已有原生 runner 参考值为混合精度 Prefill **7.58–7.60 s**。用精确 Prefill 终态启动时，常驻 Decode 两轮合计 **11.36 token/s**。完整测量口径、精度和引擎历史数据见 [40 层 Target 性能报告](docs/reports/target40-performance.md)。
 
 ## 运行第一个 OMC
 
