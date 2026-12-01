@@ -59,5 +59,93 @@
       "min_available_gib": 2.25684,
       "max_process_rss_mib": 1072.28
     }
+  },
+  "operator_profile": {
+    "complete": true,
+    "valid_input_tokens": 1024,
+    "generated_tokens": 200,
+    "replays": 1,
+    "description": "All measured graph calls come from a single complete request. The active Decode trace also recorded the other resident graphs. Every raw task matches its OMC entry, timestamp and device duration.",
+    "prefill_events": 33924,
+    "prefill_device_ms": 5335.916,
+    "decode_events": 462902,
+    "decode_device_ms": 24130.803,
+    "decode_graphs": {
+      "draft-core": {
+        "events": 5888,
+        "frames": 46,
+        "total_ms": 6482.54
+      },
+      "draft-mm": {
+        "events": 46,
+        "frames": 46,
+        "total_ms": 3430.977
+      },
+      "draft-top": {
+        "events": 46,
+        "frames": 46,
+        "total_ms": 21.941
+      },
+      "target-00": {
+        "events": 45571,
+        "frames": 199,
+        "total_ms": 1278.447
+      },
+      "target-01": {
+        "events": 45571,
+        "frames": 199,
+        "total_ms": 1271.693
+      },
+      "target-02": {
+        "events": 45571,
+        "frames": 199,
+        "total_ms": 1293.601
+      },
+      "target-03": {
+        "events": 45571,
+        "frames": 199,
+        "total_ms": 1289.899
+      },
+      "target-04": {
+        "events": 45571,
+        "frames": 199,
+        "total_ms": 1286.502
+      },
+      "target-05": {
+        "events": 45571,
+        "frames": 199,
+        "total_ms": 1299.979
+      },
+      "target-06": {
+        "events": 45571,
+        "frames": 199,
+        "total_ms": 1289.584
+      },
+      "target-07": {
+        "events": 45571,
+        "frames": 199,
+        "total_ms": 1296.527
+      },
+      "target-08": {
+        "events": 45571,
+        "frames": 199,
+        "total_ms": 1285.632
+      },
+      "target-09": {
+        "events": 45571,
+        "frames": 199,
+        "total_ms": 1292.823
+      },
+      "target-head": {
+        "events": 796,
+        "frames": 199,
+        "total_ms": 1087.493
+      },
+      "draft-prime": {
+        "events": 416,
+        "frames": 16,
+        "total_ms": 223.165
+      }
+    }
   }
 }
