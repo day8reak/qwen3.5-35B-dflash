@@ -1,0 +1,63 @@
+{
+  "device": "KirinX90 CPro",
+  "measurement": "One formal run per variant. Throughput is 199 emitted intervals / elapsed time since first token.",
+  "same_prefill_ab": {
+    "valid_input_tokens": 1024,
+    "generated_tokens": 200,
+    "profile_enabled": false,
+    "complete": true,
+    "backend": "cann-local-lm DFlash API; native wide Target and Draft runners",
+    "trials": [
+      {
+        "accepted": 151.0,
+        "proposed": 688.0,
+        "calls": 48.0,
+        "ttft_ms": 9331.65,
+        "emit_ms": 52633.6,
+        "tok_s": 3.78086,
+        "rows_requested": 736,
+        "rows_evaluated": 199,
+        "variant": "prefix",
+        "matched_ids": 200,
+        "matched_final_states": 80
+      },
+      {
+        "accepted": 151.0,
+        "proposed": 688.0,
+        "calls": 48.0,
+        "ttft_ms": 9298.53,
+        "emit_ms": 133656.0,
+        "tok_s": 1.48889,
+        "variant": "full",
+        "matched_ids": 200,
+        "matched_final_states": 80,
+        "rows_evaluated": 736,
+        "row_count_basis": "full verifier always evaluates all proposed tokens plus one anchor per round"
+      }
+    ]
+  },
+  "engine_router_prefill": {
+    "complete": true,
+    "valid_input_tokens": 1024,
+    "generated_tokens": 200,
+    "entry": "cann-local-lm engine ForwardRaw 10 weight groups and LM head; GenerateDFlashPrefixTokens; live native Draft and T1 wide Target verification",
+    "greedy_vs_monolithic_matched_ids": 200,
+    "profile_enabled": false,
+    "matched_ids": 200,
+    "matched_final_states": 80,
+    "rows_requested": 700,
+    "rows_evaluated": 199,
+    "accepted": 152.0,
+    "proposed": 653.0,
+    "calls": 47.0,
+    "ttft_ms": 5863.6,
+    "emit_ms": 53367.8,
+    "tok_s": 3.72884,
+    "memory_replay": {
+      "samples": 228,
+      "before_available_gib": 24.94043,
+      "min_available_gib": 2.25684,
+      "max_process_rss_mib": 1072.28
+    }
+  }
+}

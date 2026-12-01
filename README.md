@@ -6,6 +6,8 @@
 
 蓝区 CPro 上用 `cann-local-lm` 验收。40 层 Target 在 1,024 个有效输入 token 上，路由向量化将平均首 token 从 **5.987 秒降至 5.629 秒**。生成 200 个 token，Decode 就绪后为 **9.56–9.80 token/s**，含换图为 **5.84–5.90 token/s**。首步对 W4 CPU 的 cos 为 0.96568，相对 L2 误差为 0.28673。单独测试的 T1 门控融合候选达到 10.37–10.44 token/s，最差一步 cos 降至 0.804。[版本总结、精度与历次优化](docs/reports/target40-performance.md)
 
+六层 Draft 接入相同的路由版 Target Prefill 后，DFlash 实测首 token **5.864 秒**，首末间 **3.729 token/s**。200 个输出和 80 份最终状态与严格贪心一致。当前使用串行 Target 校验。[DFlash 版本和精度](docs/reports/target40-performance.md#dflash)
+
 ## 运行第一个 OMC
 
 从仓库根目录运行下面的命令。`ENV_DIR` 和 `CASE_DIR` 选用新目录。在 HDC 列表中确认设备，将其序列号设为 `SN`，将 OpenHarmony SDK 的 native 目录设为 `OHOS_NATIVE_SDK`。
