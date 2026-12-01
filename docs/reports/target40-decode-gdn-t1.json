@@ -1,0 +1,494 @@
+{
+  "target": "KirinX90",
+  "layer": 0,
+  "decode_tokens_per_step": 1,
+  "prompt_tokens": 1024,
+  "source": "HIAI device profile",
+  "warm_replays": [
+    2,
+    3,
+    4
+  ],
+  "samples": [
+    {
+      "position": 1024,
+      "implementation": "exactbase",
+      "timer_hz": 6400000,
+      "replays": [
+        {
+          "replay": 1,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 39
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 928
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 788
+            }
+          ],
+          "device_ms": 0.27421875
+        },
+        {
+          "replay": 2,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 24
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 917
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 775
+            }
+          ],
+          "device_ms": 0.268125
+        },
+        {
+          "replay": 3,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 28
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 915
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 777
+            }
+          ],
+          "device_ms": 0.26875
+        },
+        {
+          "replay": 4,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 24
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 913
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 780
+            }
+          ],
+          "device_ms": 0.26828125
+        }
+      ],
+      "cpu_reference": {
+        "core": {
+          "bytes_compared": 8192,
+          "exact": true,
+          "cos": 1.0,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        },
+        "state": {
+          "bytes_compared": 1048576,
+          "exact": true,
+          "cos": 1.0000000000000002,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        }
+      },
+      "mean_warm_device_ms": 0.26838541666666665
+    },
+    {
+      "position": 1024,
+      "implementation": "fused",
+      "timer_hz": 6400000,
+      "replays": [
+        {
+          "replay": 1,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 898
+            }
+          ],
+          "device_ms": 0.1403125
+        },
+        {
+          "replay": 2,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 875
+            }
+          ],
+          "device_ms": 0.13671875
+        },
+        {
+          "replay": 3,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 884
+            }
+          ],
+          "device_ms": 0.138125
+        },
+        {
+          "replay": 4,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 883
+            }
+          ],
+          "device_ms": 0.13796875
+        }
+      ],
+      "cpu_reference": {
+        "core": {
+          "bytes_compared": 8192,
+          "exact": true,
+          "cos": 1.0,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        },
+        "state": {
+          "bytes_compared": 1048576,
+          "exact": true,
+          "cos": 1.0000000000000002,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        }
+      },
+      "mean_warm_device_ms": 0.13760416666666667
+    },
+    {
+      "position": 1047,
+      "implementation": "exactbase",
+      "timer_hz": 6400000,
+      "replays": [
+        {
+          "replay": 1,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 34
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 793
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 802
+            }
+          ],
+          "device_ms": 0.25453125
+        },
+        {
+          "replay": 2,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 25
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 796
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 788
+            }
+          ],
+          "device_ms": 0.25140625
+        },
+        {
+          "replay": 3,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 24
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 801
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 801
+            }
+          ],
+          "device_ms": 0.25406249999999997
+        },
+        {
+          "replay": 4,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 27
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 802
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 799
+            }
+          ],
+          "device_ms": 0.254375
+        }
+      ],
+      "cpu_reference": {
+        "core": {
+          "bytes_compared": 8192,
+          "exact": true,
+          "cos": 1.0,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        },
+        "state": {
+          "bytes_compared": 1048576,
+          "exact": true,
+          "cos": 1.0,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        }
+      },
+      "mean_warm_device_ms": 0.25328125
+    },
+    {
+      "position": 1047,
+      "implementation": "fused",
+      "timer_hz": 6400000,
+      "replays": [
+        {
+          "replay": 1,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 918
+            }
+          ],
+          "device_ms": 0.1434375
+        },
+        {
+          "replay": 2,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 890
+            }
+          ],
+          "device_ms": 0.1390625
+        },
+        {
+          "replay": 3,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 889
+            }
+          ],
+          "device_ms": 0.13890625
+        },
+        {
+          "replay": 4,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 898
+            }
+          ],
+          "device_ms": 0.1403125
+        }
+      ],
+      "cpu_reference": {
+        "core": {
+          "bytes_compared": 8192,
+          "exact": true,
+          "cos": 1.0,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        },
+        "state": {
+          "bytes_compared": 1048576,
+          "exact": true,
+          "cos": 1.0,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        }
+      },
+      "mean_warm_device_ms": 0.13942708333333334
+    },
+    {
+      "position": 1222,
+      "implementation": "exactbase",
+      "timer_hz": 6400000,
+      "replays": [
+        {
+          "replay": 1,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 30
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 706
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 841
+            }
+          ],
+          "device_ms": 0.24640625
+        },
+        {
+          "replay": 2,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 23
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 691
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 814
+            }
+          ],
+          "device_ms": 0.23875000000000002
+        },
+        {
+          "replay": 3,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 24
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 698
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 841
+            }
+          ],
+          "device_ms": 0.24421875
+        },
+        {
+          "replay": 4,
+          "tasks": [
+            {
+              "kernel": "te_x90sigmoid_9f4a7c5adc6aef7eb83704ec42fd430cff37ac75bacb0535f0a2459e550b06da__kernel0",
+              "ticks": 24
+            },
+            {
+              "kernel": "te_x90gdrdecayfp32_3cab99c2349c65f5354d855b1b53a6c71c80e07844f993034e742e3f7fd046b9__kernel0",
+              "ticks": 699
+            },
+            {
+              "kernel": "te_x90floatgategdr_95b3ecf619fd7cea2c25e0d8176f17bf367f8a29ce9fec8187000c56cc1b750a__kernel0",
+              "ticks": 821
+            }
+          ],
+          "device_ms": 0.24125000000000002
+        }
+      ],
+      "cpu_reference": {
+        "core": {
+          "bytes_compared": 8192,
+          "exact": true,
+          "cos": 0.9999999999999998,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        },
+        "state": {
+          "bytes_compared": 1048576,
+          "exact": true,
+          "cos": 1.0,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        }
+      },
+      "mean_warm_device_ms": 0.24140625000000002
+    },
+    {
+      "position": 1222,
+      "implementation": "fused",
+      "timer_hz": 6400000,
+      "replays": [
+        {
+          "replay": 1,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 936
+            }
+          ],
+          "device_ms": 0.14625
+        },
+        {
+          "replay": 2,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 925
+            }
+          ],
+          "device_ms": 0.14453125
+        },
+        {
+          "replay": 3,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 925
+            }
+          ],
+          "device_ms": 0.14453125
+        },
+        {
+          "replay": 4,
+          "tasks": [
+            {
+              "kernel": "te_x90stepgatesgdr_7c40d2dff10598658458fe417f0586ef9c230f6c97c02c3685daad9625866ecf__kernel0",
+              "ticks": 921
+            }
+          ],
+          "device_ms": 0.14390625
+        }
+      ],
+      "cpu_reference": {
+        "core": {
+          "bytes_compared": 8192,
+          "exact": true,
+          "cos": 0.9999999999999998,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        },
+        "state": {
+          "bytes_compared": 1048576,
+          "exact": true,
+          "cos": 1.0,
+          "relative_l2": 0.0,
+          "max_abs": 0.0
+        }
+      },
+      "mean_warm_device_ms": 0.14432291666666666
+    }
+  ]
+}
