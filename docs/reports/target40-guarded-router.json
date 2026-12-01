@@ -237,5 +237,70 @@
     "generated_trajectory_matched": 25,
     "common_prefix": 24,
     "bounded_output_200_sha256": "8ff7036259329b41188b64d85d73f40dbccefb4ed8df1214d94402c5edb04c24"
+  },
+  "qa": {
+    "arithmetic": {
+      "matched": true,
+      "reached_eos": true,
+      "answer": "14 元",
+      "generated_tokens": 5
+    },
+    "reading": {
+      "matched": true,
+      "reached_eos": true,
+      "answer": "蓝",
+      "generated_tokens": 2
+    }
+  },
+  "long_answer": {
+    "tokens": 935,
+    "reason": "eos",
+    "matched_previous_text": true,
+    "matched_previous_ids": true,
+    "text_sha256": "55f275c9ac56f057152dca1617669aa374685f2a0872eaa81456c4ee9b0a7986",
+    "ids_sha256": "581509c45b63b5986356aaeb37efe0b681316056093b5c4fa02daf90543e09f1",
+    "review": "回答给出了 Prefill、Draft、Target 验证三阶段。拒绝分支遗漏保留已接受的候选前缀。"
+  },
+  "memory": {
+    "valid_input_tokens": 1024,
+    "matched_ids": 200,
+    "before_available_gib": 11.0615234375,
+    "max_sample_gap_s": 0.5800000000162981,
+    "phases": {
+      "prefill": {
+        "samples": 54,
+        "min_available_gib": 5.8544921875,
+        "drop_gib": 5.20703125,
+        "peak_process_rss_mib": 204.015625
+      },
+      "switch": {
+        "samples": 29,
+        "min_available_gib": 6.6572265625,
+        "drop_gib": 4.404296875,
+        "peak_process_rss_mib": 241.91015625
+      },
+      "decode": {
+        "samples": 66,
+        "min_available_gib": 6.685546875,
+        "drop_gib": 4.3759765625,
+        "peak_process_rss_mib": 73.44921875
+      }
+    }
+  },
+  "profiling": {
+    "prefill_events": 33924,
+    "prefill_device_ms": 5252.399,
+    "decode_events": 405363,
+    "decode_device_ms": 13591.188,
+    "verified_output_ids": 200,
+    "prefill_entry": "custom wide NNRT profiler (10 separate weight groups and LM head)",
+    "decode_entry": "cann-local-lm T1 in the same diagnostic harness"
+  },
+  "deployment_replay": {
+    "prompt_tokens": 1024,
+    "matched_generated_ids": 200,
+    "ttft_ms": 5485.168,
+    "switch_ms": 12132.4472,
+    "decode_compute_tok_s": 9.7021
   }
 }
