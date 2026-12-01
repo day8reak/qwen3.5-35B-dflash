@@ -1,0 +1,240 @@
+{
+  "entry": "cann-local-lm ModelExecutor::ForwardRaw (10 four-layer segments and vocabulary head), ModelExecutor::Forward (Decode), engine Tokenizer + Sampler",
+  "profile_enabled": false,
+  "valid_input_tokens": 1024,
+  "generated_tokens": 200,
+  "compute": "EXTREME",
+  "bandwidth": "default",
+  "prefill_weights_resident": true,
+  "trials": [
+    {
+      "ttft_ms": 6007.6989,
+      "switch_ms": 11053.4492,
+      "decode_compute_tok_s": 9.438,
+      "decode_with_switch_tok_s": 6.192,
+      "first_to_last_ms": 32138.3986,
+      "variant": "control",
+      "first_to_last_tok_s": 6.1919700006458935,
+      "matched_ids": 200,
+      "reference_sha256": "bf76a4644d8ec4954a24620c72ee43e06d6574a23b2a6d3818a58b5166bf7ca4"
+    },
+    {
+      "ttft_ms": 5611.7917,
+      "switch_ms": 13242.0992,
+      "decode_compute_tok_s": 9.5593,
+      "decode_with_switch_tok_s": 5.8427,
+      "first_to_last_ms": 34059.4269,
+      "variant": "candidate",
+      "first_to_last_tok_s": 5.842728962653215,
+      "matched_ids": 200,
+      "reference_sha256": "0f5aa8556f2bff8c0e958af3f74160c58d99b943caa349fcb6ce56b491b85ce0"
+    },
+    {
+      "ttft_ms": 5646.5467,
+      "switch_ms": 13402.9533,
+      "decode_compute_tok_s": 9.8001,
+      "decode_with_switch_tok_s": 5.9035,
+      "first_to_last_ms": 33708.875,
+      "variant": "candidate",
+      "first_to_last_tok_s": 5.90348980795117,
+      "matched_ids": 200,
+      "reference_sha256": "0f5aa8556f2bff8c0e958af3f74160c58d99b943caa349fcb6ce56b491b85ce0"
+    },
+    {
+      "ttft_ms": 5965.4967,
+      "switch_ms": 13472.8073,
+      "decode_compute_tok_s": 9.4128,
+      "decode_with_switch_tok_s": 5.7491,
+      "first_to_last_ms": 34614.123,
+      "variant": "control",
+      "first_to_last_tok_s": 5.749098424362796,
+      "matched_ids": 200,
+      "reference_sha256": "bf76a4644d8ec4954a24620c72ee43e06d6574a23b2a6d3818a58b5166bf7ca4"
+    }
+  ],
+  "prefill_profile": {
+    "control": {
+      "prefill_events": 33924,
+      "prefill_device_ms": 5723.910999999999,
+      "router_device_ms": 752.23
+    },
+    "candidate": {
+      "prefill_events": 33924,
+      "prefill_device_ms": 5379.202,
+      "router_device_ms": 423.488
+    }
+  },
+  "decode_profile_events": 455113,
+  "router_calls": 640,
+  "single_operator": {
+    "fixtures": 81,
+    "expert_ids_exact": 81,
+    "scores_exact": 80,
+    "max_score_abs": 6.103515625e-05
+  },
+  "stage_0_to_3_warm_mean_ms": {
+    "control": 576.364,
+    "candidate": 537.9855
+  },
+  "free_generation_vs_qk": {
+    "matched": 28,
+    "common_prefix": 24
+  },
+  "quality": {
+    "vocabulary": 248320,
+    "candidate_vs_w4_cpu": {
+      "cos": 0.9656752659452608,
+      "relative_l2": 0.286734241029222,
+      "argmax": 248068,
+      "ref_argmax": 248068
+    },
+    "control_vs_w4_cpu": {
+      "cos": 0.941425310074275,
+      "relative_l2": 0.3608954312972313,
+      "argmax": 248068,
+      "ref_argmax": 248068
+    },
+    "candidate_vs_control": {
+      "cos": 0.9745813999432499,
+      "relative_l2": 0.22783058875607057,
+      "argmax": 248068,
+      "ref_argmax": 248068
+    },
+    "independent_cpu_reference": "6b896b37918e",
+    "qa": {
+      "arithmetic": {
+        "answer": "14 元",
+        "expected": "14 元",
+        "matched": true,
+        "reached_eos": true,
+        "tokens": [
+          16,
+          19,
+          220,
+          96287
+        ],
+        "valid_input": 1024,
+        "prompt_sha256": "a4c5b5ceaf61819c5b0d093c2d2230e3d65b3e30e5575204fe5e6a4b883ccf09"
+      },
+      "reading": {
+        "answer": "蓝",
+        "expected": "蓝",
+        "matched": true,
+        "reached_eos": true,
+        "tokens": [
+          97460
+        ],
+        "valid_input": 1024,
+        "prompt_sha256": "4d3988ffc894697cb28f78901fa904535fdb3d356bf2e10b21d5bb70e6db44fa"
+      }
+    },
+    "fixed_history": {
+      "matched": 185,
+      "steps": 199,
+      "full_vocab_probes": [
+        {
+          "position": 1024,
+          "cos": 0.9967968320909962,
+          "relative_l2": 0.0831101600794729,
+          "argmax": 198,
+          "ref_argmax": 198
+        },
+        {
+          "position": 1047,
+          "cos": 0.9959580875413193,
+          "relative_l2": 0.09318912065430072,
+          "argmax": 8222,
+          "ref_argmax": 8222
+        },
+        {
+          "position": 1087,
+          "cos": 0.9884309406996205,
+          "relative_l2": 0.15337289542679539,
+          "argmax": 11,
+          "ref_argmax": 11
+        },
+        {
+          "position": 1151,
+          "cos": 0.9978549234573479,
+          "relative_l2": 0.06719351763560336,
+          "argmax": 2824,
+          "ref_argmax": 2824
+        },
+        {
+          "position": 1222,
+          "cos": 0.9866642212742559,
+          "relative_l2": 0.16308147480738808,
+          "argmax": 318,
+          "ref_argmax": 318
+        }
+      ]
+    },
+    "fixed_history_vs_qk": {
+      "matched": 188,
+      "steps": 199,
+      "full_vocab_probes": [
+        {
+          "position": 1024,
+          "cos": 0.9965926641264892,
+          "relative_l2": 0.08454907752381269,
+          "argmax": 198,
+          "ref_argmax": 198
+        },
+        {
+          "position": 1047,
+          "cos": 0.9968054104325068,
+          "relative_l2": 0.08442501972060353,
+          "argmax": 8222,
+          "ref_argmax": 1414
+        },
+        {
+          "position": 1087,
+          "cos": 0.9918172736070948,
+          "relative_l2": 0.12918903310156346,
+          "argmax": 11,
+          "ref_argmax": 11
+        },
+        {
+          "position": 1151,
+          "cos": 0.9976369366914992,
+          "relative_l2": 0.07309228531569742,
+          "argmax": 2824,
+          "ref_argmax": 2824
+        },
+        {
+          "position": 1222,
+          "cos": 0.9908320822968788,
+          "relative_l2": 0.13730883748933304,
+          "argmax": 318,
+          "ref_argmax": 318
+        }
+      ]
+    }
+  },
+  "memory": {
+    "method": "one separate engine replay, phases distinguished by first token and Decode ready; system-wide MemAvailable",
+    "before_available_gib": 24.4814453125,
+    "max_gap_s": 0.6000000000058208,
+    "phases": {
+      "prefill": {
+        "samples": 56,
+        "lowest_available_gib": 5.513671875,
+        "delta_from_before_request_gib": 18.9677734375,
+        "peak_observed_process_rss_mib": 186.625
+      },
+      "switch": {
+        "samples": 34,
+        "lowest_available_gib": 5.4755859375,
+        "delta_from_before_request_gib": 19.005859375,
+        "peak_observed_process_rss_mib": 229.41015625
+      },
+      "decode": {
+        "samples": 68,
+        "lowest_available_gib": 6.3466796875,
+        "delta_from_before_request_gib": 18.134765625,
+        "peak_observed_process_rss_mib": 56.58984375
+      }
+    },
+    "verified_output_ids": 200
+  }
+}
