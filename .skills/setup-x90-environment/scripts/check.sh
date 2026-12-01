@@ -65,11 +65,18 @@ run_case() {
     sdk=${OHOS_NATIVE_SDK:?Set OHOS_NATIVE_SDK to the public OHOS native SDK directory}
     local -a hd=("${HDC:-hdc}" -t "$serial")
     test -s "$case_dir/add.omc" && test -f "$case_dir/input.bin" && test -f "$case_dir/expected.bin" || return 1
-    mkdir -p -- "$case_dir/replays"
-    run_dir=$(mktemp -d "$case_dir/replays/run-XXXXXXXX")
+    local output_root=${3:-"$case_dir/replays"} profile_env=""
+    local -a options=()
+    if [[ $# == 3 ]]; then
+        local include=${CANN_ENGINE_ROOT:?Set CANN_ENGINE_ROOT to cann_local_lm/engine}/external_cann/hiai_foundation
+        test -f "$include/hiai_options.h"
+        options=(-DX90_HIAI_PROFILE "-I$include")
+    fi
+    mkdir -p -- "$output_root"
+    run_dir=$(mktemp -d "$output_root/run-XXXXXXXX")
     mkdir "$run_dir/payload"
     "$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
-        -Wall -Wextra -Werror -O2 "$here/run_add.c" -o "$run_dir/payload/run_add" -lneural_network_core -ldl
+        -Wall -Wextra -Werror -O2 "${options[@]}" "$here/run_add.c" -o "$run_dir/payload/run_add" -lneural_network_core -ldl
     cp "$case_dir"/{add.omc,input.bin} "$run_dir/payload/"
     model_bytes=$(stat -c %s "$case_dir/add.omc")
     input_bytes=$(stat -c %s "$case_dir/input.bin")
@@ -81,6 +88,11 @@ run_case() {
     "${hd[@]}" shell "umask 077; mkdir '$remote' && echo '$nonce' > '$remote/.owner' && echo READY_$nonce" \
         | tr -d '\r' | grep -Fx "READY_$nonce"
     echo "Board directory: $remote"
+    if [[ $# == 3 ]]; then
+        "${hd[@]}" shell "chmod 711 '$remote' && mkdir -m 770 '$remote/prof' &&
+            chown hiaiserver:hiaiserver '$remote/prof' && echo PROFILE_READY" | tr -d '\r' | grep -Fx PROFILE_READY
+        profile_env="X90_PROFILE_DIR=$remote/prof"
+    fi
     for f in run_add add.omc input.bin; do
         "${hd[@]}" file send "$run_dir/payload/$f" "$remote/$f"
     done
@@ -89,12 +101,15 @@ run_case() {
         test \"\$(wc -c < add.omc)\" -eq '$model_bytes' &&
         test \"\$(wc -c < input.bin)\" -eq '$input_bytes' &&
         chmod 700 run_add &&
-        ./run_add '$remote/add.omc' input.bin output.bin; rc=\$?; echo RETURN_${nonce}=\$rc" \
+        $profile_env ./run_add '$remote/add.omc' input.bin output.bin; rc=\$?; echo RETURN_${nonce}=\$rc" \
         | tr -d '\r' | tee "$run_dir/board.log"
     grep -qx "RETURN_${nonce}=0" "$run_dir/board.log"
     "${hd[@]}" file recv "$remote/output.bin" "$run_dir/output.bin"
     cmp "$case_dir/expected.bin" "$run_dir/output.bin"
     printf '4096/4096 FP16 values matched, 8192 bytes identical.\n' | tee "$run_dir/compare.log"
+    if [[ $# == 3 ]]; then
+        python3 "$here/collect-profile.py" "$serial" "$remote/prof" "$run_dir/profile"
+    fi
     "${hd[@]}" shell "test ! -L '$remote' && test \"\$(cat '$remote/.owner')\" = '$nonce' &&
         rm -r '$remote' && test ! -e '$remote' && echo CLEAN_$nonce" | tr -d '\r' | grep -Fx "CLEAN_$nonce"
     echo "Board results: $run_dir"
@@ -104,6 +119,7 @@ case "${1:-}:$#" in
     compile:3) compile_case "$2" "$3" ;;
     pytorch:4) compile_pytorch "$2" "$3" "$4" air ;;
     pytorch-epair:4) compile_pytorch "$2" "$3" "$4" epair ;;
+    board-profile:4) run_case "$2" "$3" "$4" ;;
     board:3) run_case "$2" "$3" ;;
-    *) echo "Usage: check.sh compile ENV_DIR NEW_CASE_DIR | {pytorch|pytorch-epair} ENV_DIR FRONTEND_DIR NEW_CASE_DIR | board CASE_DIR HDC_SERIAL" >&2; exit 2 ;;
+    *) echo "Usage: check.sh compile ENV_DIR NEW_CASE_DIR | {pytorch|pytorch-epair} ENV_DIR FRONTEND_DIR NEW_CASE_DIR | board CASE_DIR HDC_SERIAL | board-profile CASE_DIR HDC_SERIAL OUTPUT_ROOT" >&2; exit 2 ;;
 esac

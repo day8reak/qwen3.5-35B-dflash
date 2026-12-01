@@ -1,4 +1,4 @@
 interface:
   display_name: "Kirin X90 环境配置"
-  short_description: "搭建公开 CANN 编译环境并通过 USB HDC 在 X90 上验证 OMC"
-  default_prompt: "使用 $setup-x90-environment 配置 Kirin X90 编译环境并上板验证。"
+  short_description: "配置 CANN 和 HDC，在 CPro 上运行 cann-local-lm 并采集算子 profiling"
+  default_prompt: "使用 $setup-x90-environment 安装 HDC，配置 Kirin X90 编译环境、上板运行模型并采集 profiling。"

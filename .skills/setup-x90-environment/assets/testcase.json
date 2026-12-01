@@ -1,0 +1,14 @@
+{
+  "tokenizer_type": "BPE",
+  "tokenizer_path": "/data/local/tmp/x90_lm/e2e/tokenizer.json",
+  "model_meta_config": "/data/local/tmp/x90_lm/e2e/model.json",
+  "model_path_prefill": "/data/local/tmp/x90_lm/e2e/prefill/prefill.omc",
+  "model_path_decode": "/data/local/tmp/x90_lm/e2e/decode/decode.omc",
+  "model_weight_dir_prefill": "/data/local/tmp/x90_lm/e2e/prefill/weight",
+  "model_weight_dir_decode": "/data/local/tmp/x90_lm/e2e/decode/weight",
+  "sentences": [{
+    "prompt": "小李买了 3 本书，每本 12 元，付了 50 元。应找回多少钱？",
+    "seed": 99, "topK": 1, "topP": 1.0, "temperature": 1.0,
+    "maxGenTokens": 64, "repetitionPenalty": 1.0, "stopSeq": []
+  }]
+}

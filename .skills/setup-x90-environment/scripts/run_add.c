@@ -1,5 +1,8 @@
 #include <stdbool.h>
 #include <dlfcn.h>
+#ifdef X90_HIAI_PROFILE
+#include "hiai_options.h"
+#endif
 #include <errno.h>
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
@@ -78,6 +81,14 @@ int main(int argc, char **argv) {
     compilation = OH_NNCompilation_ConstructWithOfflineModelFile(argv[1]);
     REQUIRE(compilation);
     CHECK(OH_NNCompilation_SetDevice(compilation, device_id));
+#ifdef X90_HIAI_PROFILE
+    const char *profile = getenv("X90_PROFILE_DIR");
+    REQUIRE(profile && profile[0] == '/');
+    __typeof__(&HMS_HiAIOptions_SetOmOptions) enable =
+        (__typeof__(enable))dlsym(foundation, "HMS_HiAIOptions_SetOmOptions");
+    REQUIRE(enable);
+    CHECK(enable(compilation, HIAI_OM_TYPE_PROFILING, profile));
+#endif
     CHECK(OH_NNCompilation_Build(compilation));
     executor = OH_NNExecutor_Construct(compilation);
     REQUIRE(executor);
