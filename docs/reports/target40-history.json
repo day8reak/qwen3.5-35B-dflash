@@ -1,0 +1,2099 @@
+{
+  "timing": "HiAI model inference_us, profiling enabled; Prefill first physical T64, Decode position 64",
+  "runs": {
+    "chunk-v2-slices": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 4030980,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 4008280
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm1024",
+          "gate",
+          "qkv",
+          "z",
+          "out",
+          "gdr",
+          "attnvf",
+          "static-slices"
+        ]
+      }
+    },
+    "conv": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 15589266,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 15567987
+          }
+        ],
+        "components": [
+          "conv"
+        ]
+      }
+    },
+    "conv-gdr": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 10970673,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 10951127
+          }
+        ],
+        "components": [
+          "conv",
+          "gdr"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 714243,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 691382
+          }
+        ],
+        "components": [
+          "conv",
+          "gdr"
+        ]
+      }
+    },
+    "exact-head": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 9208611,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 9189304
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "gate",
+          "exact16",
+          "concat",
+          "qkv",
+          "z",
+          "out",
+          "lm256"
+        ]
+      }
+    },
+    "exact-opt": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 12412905,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 12390862
+          }
+        ],
+        "components": [
+          "conv",
+          "up",
+          "down",
+          "gate",
+          "exact16"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 610622,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 585474
+          }
+        ],
+        "components": [
+          "conv",
+          "up",
+          "down",
+          "qlinear"
+        ]
+      }
+    },
+    "exact-slices": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 7474778,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 7456055
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm512",
+          "gate",
+          "qkv",
+          "z",
+          "out",
+          "exact16",
+          "static-slices"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 246341,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 223844
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm512",
+          "qlinearwide",
+          "qextra",
+          "exact16",
+          "static-slices"
+        ]
+      }
+    },
+    "exact-tile8": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 7432029,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 7406297
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm512",
+          "gate",
+          "qkv",
+          "z",
+          "out",
+          "exact16",
+          "static-slices",
+          "attention"
+        ]
+      }
+    },
+    "exact-wide": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 10840276,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 10820386
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "gate",
+          "exact16"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 439936,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 417389
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "qlinearwide"
+        ]
+      }
+    },
+    "fast-opt": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 9420738,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 9394551
+          }
+        ],
+        "components": [
+          "conv",
+          "up",
+          "down",
+          "gate",
+          "gdr"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 553081,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 529878
+          }
+        ],
+        "components": [
+          "conv",
+          "up",
+          "down",
+          "qlinear",
+          "gdr"
+        ]
+      }
+    },
+    "fast-slices": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 4384292,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 4364561
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm512",
+          "gate",
+          "qkv",
+          "z",
+          "out",
+          "gdr",
+          "static-slices"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 224433,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 192446
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm512",
+          "qlinearwide",
+          "qextra",
+          "gdr",
+          "static-slices"
+        ]
+      }
+    },
+    "fast-tile8": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 4153013,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 4121315
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm512",
+          "gate",
+          "qkv",
+          "z",
+          "out",
+          "gdr",
+          "static-slices",
+          "attention"
+        ]
+      }
+    },
+    "fast-wide": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 7690203,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 7669380
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "gate",
+          "gdr"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 380903,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 359314
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "qlinearwide",
+          "gdr"
+        ]
+      }
+    },
+    "reference-v10": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1611157,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1589855
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 132664,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 110120
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices"
+        ]
+      }
+    },
+    "reference-v11": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1465430,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1442927
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 123288,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 101181
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream"
+        ]
+      }
+    },
+    "reference-v12": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1373159,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1351614
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 118837,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 99070
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided"
+        ]
+      }
+    },
+    "reference-v13": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1229626,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1204545
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 125278,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 99480
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided"
+        ]
+      }
+    },
+    "reference-v14": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1224129,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1194297
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict",
+          "concat-narrow"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 123327,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 96875
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided",
+          "concat-narrow"
+        ]
+      }
+    },
+    "reference-v15": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1214002,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1183557
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict",
+          "concat-narrow",
+          "attention-head2"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 125293,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 97240
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided",
+          "concat-narrow"
+        ]
+      }
+    },
+    "reference-v16": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1204731,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1175022
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict",
+          "concat-narrow",
+          "attention-l1cache",
+          "router-rounded"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 111335,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 97193
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided",
+          "concat-narrow"
+        ]
+      }
+    },
+    "reference-v17": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1201106,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1172293
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict",
+          "concat-narrow",
+          "attention-l1cache",
+          "router-rounded",
+          "attention-exactl1"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 129800,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 96815
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided",
+          "concat-narrow"
+        ]
+      }
+    },
+    "reference-v18": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1212135,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1183302
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict",
+          "concat-narrow",
+          "attention-exactl1"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 124018,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 97175
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided",
+          "concat-narrow"
+        ]
+      }
+    },
+    "reference-v19": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1199296,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1175156
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict",
+          "concat-narrow",
+          "attention-exactl1"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 118322,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 90145
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided",
+          "concat-narrow",
+          "decode-batch-gmm"
+        ]
+      }
+    },
+    "reference-v2-slices": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 4831065,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 4809002
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm1024",
+          "gate",
+          "qkv",
+          "z",
+          "out",
+          "bits",
+          "attnvf",
+          "static-slices"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 208056,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 185464
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm1024",
+          "qlinearwide",
+          "qextra",
+          "bits",
+          "static-slices"
+        ]
+      }
+    },
+    "reference-v20": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 960111,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 935598
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict",
+          "concat-narrow",
+          "attention-exactl1",
+          "gdr-panel8"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 111944,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 90192
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided",
+          "concat-narrow",
+          "decode-batch-gmm"
+        ]
+      }
+    },
+    "reference-v21": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 962016,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 933891
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict",
+          "concat-narrow",
+          "attention-exactl1",
+          "gdr-panel8"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 104519,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 86075
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided",
+          "concat-narrow",
+          "decode-batch-gmm",
+          "decode-batch-qlinear"
+        ]
+      }
+    },
+    "reference-v22": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 865055,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 840002
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict",
+          "concat-narrow",
+          "attention-exactl1",
+          "gdr-panel8",
+          "prefill-routed-gmm-deep"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 108911,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 87091
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided",
+          "concat-narrow",
+          "decode-batch-gmm",
+          "decode-batch-qlinear"
+        ]
+      }
+    },
+    "reference-v23": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 754188,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 732246
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-over",
+          "z-over",
+          "out-over",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant",
+          "small-qlinear-m64",
+          "concat-strided",
+          "router-strict",
+          "concat-narrow",
+          "attention-exactl1",
+          "gdr-panel8",
+          "prefill-routed-gmm-deep",
+          "prefill-dense-qlinear-regtile"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 107315,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 86955
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices",
+          "qextra-stream",
+          "concat-strided",
+          "concat-narrow",
+          "decode-batch-gmm",
+          "decode-batch-qlinear"
+        ]
+      }
+    },
+    "reference-v3-slices": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 4510591,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 4489713
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm1024",
+          "gate",
+          "qkv",
+          "z",
+          "out",
+          "bits-sum",
+          "attnvf",
+          "static-slices"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 206355,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 183351
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm1024",
+          "qlinearwide",
+          "qextra",
+          "bits-sum",
+          "static-slices"
+        ]
+      }
+    },
+    "reference-v4-slices": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 4395681,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 4373989
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm1024",
+          "gate",
+          "qkv",
+          "z",
+          "out",
+          "gdr-pair",
+          "attn-s16",
+          "static-slices"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 195952,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 175482
+          }
+        ],
+        "components": [
+          "conv",
+          "upwide",
+          "downwide",
+          "concat",
+          "lm1024",
+          "qlinearwide",
+          "qextra",
+          "gdr-pair",
+          "attn-t1vf",
+          "static-slices"
+        ]
+      }
+    },
+    "reference-v5-slices": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 3032852,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 3010489
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "upwide",
+          "downwide",
+          "gate-paged",
+          "qkv",
+          "z",
+          "out",
+          "attn-s16",
+          "router-cache",
+          "decay-table",
+          "static-slices"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 159478,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 139477
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up1024",
+          "down1024",
+          "qlinearwide",
+          "qextra",
+          "attn-t1s16",
+          "static-slices"
+        ]
+      }
+    },
+    "reference-v6-slices": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 2690372,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 2671851
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "upwide",
+          "downwide",
+          "gate-fused",
+          "qkv",
+          "z",
+          "out",
+          "attn-round",
+          "router-grid",
+          "decay-grid",
+          "static-slices"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 156518,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 135627
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinearwide",
+          "qextra",
+          "attn-final1",
+          "static-slices"
+        ]
+      }
+    },
+    "reference-v7-slices": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 2114122,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 2095072
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-direct",
+          "down-direct",
+          "gate-fused",
+          "qkv",
+          "z",
+          "out",
+          "attn-round",
+          "router-grid",
+          "decay-grid",
+          "static-slices"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 132470,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 110914
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-load",
+          "qextra",
+          "attn-final1",
+          "static-slices"
+        ]
+      }
+    },
+    "reference-v8-slices": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1998099,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1975056
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-m64",
+          "z-m64",
+          "out-m64",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 124379,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 110353
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices"
+        ]
+      }
+    },
+    "reference-v9": {
+      "prefill": {
+        "samples": [
+          {
+            "inference_us": 1665646,
+            "outputs_verified": 81,
+            "device_tasks": 2447,
+            "operator_sum_us": 1645564
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-pipe",
+          "down-pipe",
+          "gate-fused",
+          "qkv-m64",
+          "z-m64",
+          "out-m64",
+          "attn-round",
+          "router-select",
+          "decay-grid",
+          "static-slices",
+          "transpose",
+          "dynamicquant"
+        ]
+      },
+      "decode": {
+        "samples": [
+          {
+            "inference_us": 135779,
+            "outputs_verified": 81,
+            "device_tasks": 2287,
+            "operator_sum_us": 109906
+          }
+        ],
+        "components": [
+          "conv",
+          "concat",
+          "lm1024",
+          "gdr-certified",
+          "up-dma",
+          "down1024",
+          "qlinear-scale",
+          "qextra",
+          "attn-final1",
+          "static-slices"
+        ]
+      }
+    }
+  },
+  "long_request_32_steps": {
+    "input_tokens": 1024,
+    "input_sha256": "6b896b37918e9851d36397cf775cc6ca64d653618a7957f7049d12b14e13408d",
+    "reference": "exact-wide",
+    "runs": {
+      "diagnostic-original-chunk-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 13931.639,
+          "decode_tok_s": 9.529663459934913,
+          "prefill_outputs_equal": null,
+          "generated_ids_equal": 2
+        }
+      ],
+      "exact-wide": [
+        {
+          "transport": "copy",
+          "steps": 32,
+          "prefill_ms": 246092.072,
+          "decode_tok_s": 1.706480091509995,
+          "prefill_outputs_equal": null,
+          "generated_ids_equal": 33
+        }
+      ],
+      "fast-tile8": [
+        {
+          "transport": "copy",
+          "steps": 32,
+          "prefill_ms": 95079.276,
+          "decode_tok_s": 2.7548166678116375,
+          "prefill_outputs_equal": null,
+          "generated_ids_equal": 2
+        }
+      ],
+      "reference-v10-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 29070.269,
+          "decode_tok_s": 7.428175347650214,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v11-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 26563.57,
+          "decode_tok_s": 7.887611397105493,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v12-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 25391.395,
+          "decode_tok_s": 8.122538648688781,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v13-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 23078.932,
+          "decode_tok_s": 7.9973728630145,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v13-swap-bandwidth": [
+        {
+          "transport": "swap-bandwidth",
+          "steps": 32,
+          "prefill_ms": 60239.487,
+          "decode_tok_s": 2.9469528231531767,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v13-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 20601.0,
+          "decode_tok_s": 9.008103633728254,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v14-exactl1-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 21391.262,
+          "decode_tok_s": 8.09801431627706,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v14-rounded-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 22900.886,
+          "decode_tok_s": 8.169050327476805,
+          "prefill_outputs_equal": 25,
+          "generated_ids_equal": 24
+        }
+      ],
+      "reference-v14-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 23234.534,
+          "decode_tok_s": 8.056021574025776,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 23192.658,
+          "decode_tok_s": 8.278027915062259,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 23168.955,
+          "decode_tok_s": 8.174634721556615,
+          "prefill_outputs_equal": null,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 23254.56,
+          "decode_tok_s": 8.168652032016011,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 23218.436,
+          "decode_tok_s": 8.152415522504871,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v14-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 20513.53,
+          "decode_tok_s": 9.052840866334238,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 20444.122,
+          "decode_tok_s": 9.04040864907196,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 20538.483,
+          "decode_tok_s": 9.354567031173216,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v15-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 22340.231,
+          "decode_tok_s": 8.177498743348435,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v16-attn-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 21846.678,
+          "decode_tok_s": 8.107450062541377,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v16-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 21632.338,
+          "decode_tok_s": 8.143133900349927,
+          "prefill_outputs_equal": 25,
+          "generated_ids_equal": 24
+        }
+      ],
+      "reference-v16-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 19147.728,
+          "decode_tok_s": 8.670040215439661,
+          "prefill_outputs_equal": 25,
+          "generated_ids_equal": 24
+        }
+      ],
+      "reference-v17-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 18769.974,
+          "decode_tok_s": 9.158562769640968,
+          "prefill_outputs_equal": 25,
+          "generated_ids_equal": 24
+        }
+      ],
+      "reference-v18-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 21383.258,
+          "decode_tok_s": 8.190909626110573,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v18-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 18850.608,
+          "decode_tok_s": 8.974445267101927,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v19-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 21400.611,
+          "decode_tok_s": 9.019930946791145,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 21409.711,
+          "decode_tok_s": 8.80907621144756,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 21501.319,
+          "decode_tok_s": 8.367119937957805,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 21467.343,
+          "decode_tok_s": 8.66373291010998,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v19-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 19003.413,
+          "decode_tok_s": 9.871241987327794,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 18972.971,
+          "decode_tok_s": 9.659129326082548,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 18951.003,
+          "decode_tok_s": 9.72970573417167,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        },
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 18952.266,
+          "decode_tok_s": 9.226355661594575,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v20-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 17367.807,
+          "decode_tok_s": 8.855057649192503,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v20-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 15397.973,
+          "decode_tok_s": 9.871019704097677,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v21-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 17465.791,
+          "decode_tok_s": 9.31795753864987,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v21-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 15298.555,
+          "decode_tok_s": 9.828601476010226,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v22-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 15936.734,
+          "decode_tok_s": 8.974696963747833,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v22-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 14036.265,
+          "decode_tok_s": 9.670995746877402,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v23-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 14185.003,
+          "decode_tok_s": 9.196765957251133,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v23-swap-extreme": [
+        {
+          "transport": "swap-extreme",
+          "steps": 32,
+          "prefill_ms": 12700.448,
+          "decode_tok_s": 9.058071010181555,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v3-slices": [
+        {
+          "transport": "copy",
+          "steps": 32,
+          "prefill_ms": 90387.951,
+          "decode_tok_s": 2.85902726243315,
+          "prefill_outputs_equal": null,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v4-slices": [
+        {
+          "transport": "copy",
+          "steps": 32,
+          "prefill_ms": 80949.403,
+          "decode_tok_s": 4.21905380071484,
+          "prefill_outputs_equal": null,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v5-slices": [
+        {
+          "transport": "copy",
+          "steps": 32,
+          "prefill_ms": 58220.933,
+          "decode_tok_s": 5.309957132052329,
+          "prefill_outputs_equal": null,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v6-slices": [
+        {
+          "transport": "copy",
+          "steps": 32,
+          "prefill_ms": 48841.813,
+          "decode_tok_s": 5.834913166463326,
+          "prefill_outputs_equal": null,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v6-slices-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 48757.414,
+          "decode_tok_s": 6.202615410320455,
+          "prefill_outputs_equal": null,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v7-slices-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 38268.14,
+          "decode_tok_s": 7.38180178247445,
+          "prefill_outputs_equal": null,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v8-slices-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 35495.138,
+          "decode_tok_s": 7.509653424800913,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ],
+      "reference-v9-swap": [
+        {
+          "transport": "swap",
+          "steps": 32,
+          "prefill_ms": 30467.112,
+          "decode_tok_s": 7.439083783843473,
+          "prefill_outputs_equal": 81,
+          "generated_ids_equal": 33
+        }
+      ]
+    }
+  }
+}

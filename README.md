@@ -4,7 +4,7 @@
 
 ## 40 层 Target 的 1K 性能（2026-12-01）
 
-当前 40 层版本在蓝区 CPro 的原生 runner 上，1K Prefill 平均 **7.59 秒**，接续 Decode 为 **11.00 token/s**。精确对照版分别为 **9.06 秒**和 **11.35 token/s**。两版的 `model_run_tool` 正式时延待测。[版本总结、精度与具体优化](docs/reports/target40-performance.md)
+当前 40 层版本在蓝区 CPro 的原生 runner 上，1K Prefill 平均 **7.59 秒**，接续 Decode 为 **11.00 token/s**。精确对照版分别为 **9.06 秒**和 **11.35 token/s**。最新 GDN 融合候选的原生 Prefill 为 **6.31 秒**，首步对 W4 CPU 的 cos 为 **0.95728**、相对 L2 误差 **0.31265**。各版的 `model_run_tool` 正式时延待测。[版本总结、精度与历次具体优化](docs/reports/target40-performance.md)
 
 ## 运行第一个 OMC
 

@@ -9,6 +9,6 @@ description: 在 KirinX90 / CPro 上根据真实整网 profiling 定位并优化
 
 按热点选择精确改法、完整状态检查和长请求计时方式。[算子与调用优化方法](references/x90-operator-and-runtime.md)
 
-每次新增整网结果，先更新版本总结表中的改动、精度和两阶段时延，再在对应阶段补一句实测收益。逐轮数据写入实验明细。[40 层 Target 性能记录](../../docs/reports/target40-performance.md)
+每次新增整网结果，先更新版本总结表中的改动、精度和两阶段时延，并在主文档的逐版清单中保留历次改动、同条件收益、精度和采用结论。单算子有效但整网回退的方案也要保留，标明测量范围。逐轮数据写入实验明细。[40 层 Target 性能记录](../../docs/reports/target40-performance.md)
 
 本项目以蓝区 CPro 的 `model_run_tool` 做 Target 阶段性能验收。对固定的 1,024 个有效输入 token 记录完整 Prefill，对真实交接状态记录 T1 Decode 的 ms/token 及 token/s。比较候选时使用相同的输入、状态、测量位置和性能档。原生 runner 的 199 步自回归用于连续生成和数值回归，引擎请求另列历史参考。
