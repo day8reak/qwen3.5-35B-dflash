@@ -1,0 +1,143 @@
+{
+  "version": "Fast-Decode-Router-40L-1K-20261201",
+  "entry": "cann-local-lm ModelExecutor + Tokenizer + Sampler",
+  "valid_input_tokens": 1024,
+  "generated_tokens": 200,
+  "profile_enabled": false,
+  "trials": [
+    {
+      "ttft_ms": 5665.7463,
+      "switch_ms": 9769.1112,
+      "decode_compute_tok_s": 9.9758,
+      "decode_with_switch_tok_s": 6.6964,
+      "first_to_last_ms": 29717.4137,
+      "variant": "control",
+      "matched_ids": 200,
+      "start_mem_available_kb": 25434112,
+      "first_to_last_tok_s": 6.696410461856578,
+      "reference_sha256": "0f5aa8556f2bff8c0e958af3f74160c58d99b943caa349fcb6ce56b491b85ce0"
+    },
+    {
+      "ttft_ms": 5714.5923,
+      "switch_ms": 9437.1484,
+      "decode_compute_tok_s": 10.5509,
+      "decode_with_switch_tok_s": 7.0323,
+      "first_to_last_ms": 28298.1772,
+      "variant": "candidate",
+      "matched_ids": 200,
+      "start_mem_available_kb": 25564160,
+      "first_to_last_tok_s": 7.032255066944736,
+      "reference_sha256": "a99dd06dfabe6fcf16c0cd4c27c4c12f95810a726f44852c73db0ecb940e32c7"
+    },
+    {
+      "ttft_ms": 5714.1488,
+      "switch_ms": 9691.8631,
+      "decode_compute_tok_s": 9.947,
+      "decode_with_switch_tok_s": 6.7008,
+      "first_to_last_ms": 29697.867,
+      "variant": "candidate",
+      "matched_ids": 200,
+      "start_mem_available_kb": 25566208,
+      "first_to_last_tok_s": 6.7008179408979105,
+      "reference_sha256": "a99dd06dfabe6fcf16c0cd4c27c4c12f95810a726f44852c73db0ecb940e32c7"
+    },
+    {
+      "ttft_ms": 5784.0289,
+      "switch_ms": 12175.0627,
+      "decode_compute_tok_s": 9.6788,
+      "decode_with_switch_tok_s": 6.079,
+      "first_to_last_ms": 32735.5081,
+      "variant": "control",
+      "matched_ids": 200,
+      "start_mem_available_kb": 25511936,
+      "first_to_last_tok_s": 6.079025851442337,
+      "reference_sha256": "0f5aa8556f2bff8c0e958af3f74160c58d99b943caa349fcb6ce56b491b85ce0"
+    }
+  ],
+  "free_run": {
+    "common_prefix": 24,
+    "same_id_positions": 29
+  },
+  "quality": {
+    "candidate_vs_w4_cpu": {
+      "cos": 0.9656752659452608,
+      "relative_l2": 0.286734241029222,
+      "argmax": 248068,
+      "ref_argmax": 248068
+    },
+    "prefill_reference": "Same Prefill OMC, weights and 1024 IDs as Router-QK-40L-1K-20261201",
+    "fixed_history": {
+      "steps": 199,
+      "vocabulary": 248320,
+      "matched": 195,
+      "min_cos": 0.8259625368043435,
+      "max_relative_l2": 0.6939000742596942
+    },
+    "qa": {
+      "arithmetic": {
+        "answer": "14 元",
+        "matched": true,
+        "reached_eos": true,
+        "valid_input": 1024,
+        "prompt_sha256": "a4c5b5ceaf61819c5b0d093c2d2230e3d65b3e30e5575204fe5e6a4b883ccf09"
+      },
+      "reading": {
+        "answer": "蓝",
+        "matched": true,
+        "reached_eos": true,
+        "valid_input": 1024,
+        "prompt_sha256": "4d3988ffc894697cb28f78901fa904535fdb3d356bf2e10b21d5bb70e6db44fa"
+      }
+    }
+  },
+  "median_cos": 0.9964274012686175,
+  "median_relative_l2": 0.08753235127508233,
+  "diagnostic": {
+    "diagnostic": "instrumented cann-local-lm, separate from formal times",
+    "mean_step_ms": {
+      "steps": 199.0,
+      "fill": 0.0139,
+      "forward": 99.05517,
+      "sample": 2.10562,
+      "other": 0.00648
+    },
+    "before_available_gib": 24.310546875,
+    "phases": {
+      "prefill": {
+        "samples": 54,
+        "min_available_gib": 5.4267578125,
+        "peak_process_rss_mib": 200.4921875
+      },
+      "switch": {
+        "samples": 29,
+        "min_available_gib": 6.1025390625,
+        "peak_process_rss_mib": 220.0859375
+      },
+      "decode": {
+        "samples": 66,
+        "min_available_gib": 6.1064453125,
+        "peak_process_rss_mib": 80.10546875
+      }
+    },
+    "matched_ids": 200
+  },
+  "profile": {
+    "prefill_events": 33924,
+    "prefill_device_ms": 5337.639999999999,
+    "decode_events": 405363,
+    "decode_device_ms": 13636.232
+  },
+  "full_answer": {
+    "generated_tokens": 935,
+    "reason": "eos",
+    "text_sha256": "55f275c9ac56f057152dca1617669aa374685f2a0872eaa81456c4ee9b0a7986",
+    "prompt_mode": "1K 项目说明，同一问题，关闭思考，仅调整 Markdown 格式以保持长度",
+    "review": "三阶段叙述连贯。候选块和输出候选数的表述混在一起，拒绝处理遗漏保留已接受前缀。"
+  },
+  "default_replay": {
+    "matched_ids": 200,
+    "ttft_ms": 5561.7447,
+    "switch_ms": 10002.0056,
+    "decode_compute_tok_s": 9.9387
+  }
+}
