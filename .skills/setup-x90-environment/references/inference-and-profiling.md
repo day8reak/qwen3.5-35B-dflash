@@ -94,3 +94,8 @@ done
 ```
 
 查看 `BBIT_RC=0`、正常的 ExecutorCreate、实际生成内容及两阶段原始文件。上游 bbit 在模型缺失时也能通过负例检查并返回 0。本板实测目录组成部分含连字符时创建执行器失败，改为字母、数字和下划线后同一图采集成功。大图退出后可能仍在写 trace，待文件大小稳定后回收。不同固件的可选文件有差别。按实际调用次数汇总 `total time(us)`；CSV 里出现 `DefaultOpName(InsertOp)` 时，用同一 OMC 的任务表及原始 trace 对齐节点再归类。另起进程关闭采集、用相同输入测时。本项目的算子 profiling 用自写 runner 采集并按实际调用数汇总。正式性能由关闭 profiling 的 `cann-local-lm` 引擎从 1,024 个有效输入 token 生成 200 个 token，记录首 token、换图、Decode 就绪后的吞吐与首末 token 间含换图吞吐。内存另轮采样。[X90 算子与内存测量](../../optimize-x90-operators/SKILL.md)
+
+
+### 用引擎回放固定形状的分段 Prefill
+
+若真实部署按四层切图，可为每段和词表头创建引擎 `ModelExecutor`，使用同一请求的 pool 与 assembler。对有完整静态描述符的普通子图，`Load` 使用标准绑定，`seq_len=0` 保留编译时的描述符。逐一核对输入名、字节数、数据类型和输出顺序。填入真实 embedding 和状态后调用 `ForwardRaw`，把上一段的 hidden 传入下一段。词表头取最后一个有效 token，调用引擎 Sampler。把全部真实终态交给 T1 的 `Forward`，回归 200 个实际输出 ID。报告注明这是引擎执行器入口，列明何时完成分词、装载与状态交接。算子分析另用自写 runner 记录设备事件。[蓝区 CPro 对照](../../../docs/reports/target40-performance.md)

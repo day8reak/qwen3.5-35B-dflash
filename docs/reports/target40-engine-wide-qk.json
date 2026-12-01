@@ -1,0 +1,180 @@
+{
+  "entry": "cann-local-lm ModelExecutor::ForwardRaw (10 four-layer segments and vocabulary head), ModelExecutor::Forward (Decode), engine Tokenizer + Sampler",
+  "valid_input_tokens": 1024,
+  "generated_tokens": 200,
+  "prefill_weights_resident": true,
+  "profile_enabled": false,
+  "compute": "EXTREME",
+  "bandwidth": "default",
+  "bench_sha256": "0978495a804a120ad901f30c9a16bcd34941820df610de94f006750cd51f7866",
+  "trials": [
+    {
+      "ttft_ms": 6367.0614,
+      "switch_ms": 10766.0019,
+      "decode_compute_tok_s": 9.7491,
+      "first_to_last_ms": 31178.1744,
+      "variant": "control",
+      "first_to_last_tok_s": 6.382670051393387,
+      "matched_ids": 200,
+      "reference_sha256": "ea8e00c1cb2fe05e3608e08365f72575f5b61f595dded87a26edb033246ffac1"
+    },
+    {
+      "ttft_ms": 5926.7566,
+      "switch_ms": 10668.4539,
+      "decode_compute_tok_s": 9.9774,
+      "first_to_last_ms": 30613.4686,
+      "variant": "candidate",
+      "first_to_last_tok_s": 6.500406817671095,
+      "matched_ids": 200,
+      "reference_sha256": "bf76a4644d8ec4954a24620c72ee43e06d6574a23b2a6d3818a58b5166bf7ca4"
+    },
+    {
+      "ttft_ms": 5930.02,
+      "switch_ms": 11013.1238,
+      "decode_compute_tok_s": 9.6639,
+      "first_to_last_ms": 31605.1189,
+      "variant": "candidate",
+      "first_to_last_tok_s": 6.296448389567678,
+      "matched_ids": 200,
+      "reference_sha256": "bf76a4644d8ec4954a24620c72ee43e06d6574a23b2a6d3818a58b5166bf7ca4"
+    },
+    {
+      "ttft_ms": 6376.8278,
+      "switch_ms": 11079.3086,
+      "decode_compute_tok_s": 9.6691,
+      "first_to_last_ms": 31660.2466,
+      "variant": "control",
+      "first_to_last_tok_s": 6.285484838895727,
+      "matched_ids": 200,
+      "reference_sha256": "ea8e00c1cb2fe05e3608e08365f72575f5b61f595dded87a26edb033246ffac1"
+    }
+  ],
+  "prefill_physical_layout": "10 four-layer 1024-token segments plus LM head; GDN uses internal T64 blocks",
+  "decode_steps": 199,
+  "variant_labels": {
+    "control": "FP16 attention, wide MoE and fused chunk GDN",
+    "candidate": "same model with row-vector Q/K RMS in ten attention layers"
+  },
+  "quality": {
+    "vocabulary": 248320,
+    "candidate_vs_w4_cpu": {
+      "cos": 0.941425310074275,
+      "relative_l2": 0.3608954312972313,
+      "argmax": 248068,
+      "ref_argmax": 248068
+    },
+    "control_vs_w4_cpu": {
+      "cos": 0.9572753456456038,
+      "relative_l2": 0.3126471699767524,
+      "argmax": 248068,
+      "ref_argmax": 248068
+    },
+    "candidate_vs_control": {
+      "cos": 0.9867004133730264,
+      "relative_l2": 0.16272673265401957,
+      "argmax": 248068,
+      "ref_argmax": 248068
+    },
+    "independent_cpu_reference": "6b896b37918e",
+    "qa": {
+      "arithmetic": {
+        "answer": "14 元",
+        "expected": "14 元",
+        "matched": true,
+        "reached_eos": true,
+        "tokens": [
+          16,
+          19,
+          220,
+          96287
+        ],
+        "valid_input": 1024,
+        "prompt_sha256": "a4c5b5ceaf61819c5b0d093c2d2230e3d65b3e30e5575204fe5e6a4b883ccf09"
+      },
+      "reading": {
+        "answer": "蓝",
+        "expected": "蓝",
+        "matched": true,
+        "reached_eos": true,
+        "tokens": [
+          97460
+        ],
+        "valid_input": 1024,
+        "prompt_sha256": "4d3988ffc894697cb28f78901fa904535fdb3d356bf2e10b21d5bb70e6db44fa"
+      }
+    },
+    "fixed_history": {
+      "matched": 187,
+      "steps": 199,
+      "full_vocab_probes": [
+        {
+          "position": 1024,
+          "cos": 0.9962675962011709,
+          "relative_l2": 0.09377604725737844,
+          "argmax": 198,
+          "ref_argmax": 198
+        },
+        {
+          "position": 1047,
+          "cos": 0.9967421056693886,
+          "relative_l2": 0.08065467207026969,
+          "argmax": 1414,
+          "ref_argmax": 8222
+        },
+        {
+          "position": 1087,
+          "cos": 0.9894562441968329,
+          "relative_l2": 0.1448866333442148,
+          "argmax": 11,
+          "ref_argmax": 11
+        },
+        {
+          "position": 1151,
+          "cos": 0.9972437062959314,
+          "relative_l2": 0.08256912856108213,
+          "argmax": 2824,
+          "ref_argmax": 2824
+        },
+        {
+          "position": 1222,
+          "cos": 0.9817534956812907,
+          "relative_l2": 0.19015804061024993,
+          "argmax": 318,
+          "ref_argmax": 318
+        }
+      ]
+    }
+  },
+  "memory": {
+    "method": "one separate engine replay, phases distinguished by first token and Decode ready; system-wide MemAvailable",
+    "before_available_gib": 24.4482421875,
+    "max_gap_s": 0.639999999984866,
+    "phases": {
+      "prefill": {
+        "samples": 47,
+        "lowest_available_gib": 5.4580078125,
+        "delta_from_before_request_gib": 18.990234375,
+        "peak_observed_process_rss_mib": 189.02734375
+      },
+      "switch": {
+        "samples": 27,
+        "lowest_available_gib": 5.658203125,
+        "delta_from_before_request_gib": 18.7900390625,
+        "peak_observed_process_rss_mib": 226.1640625
+      },
+      "decode": {
+        "samples": 63,
+        "lowest_available_gib": 6.287109375,
+        "delta_from_before_request_gib": 18.1611328125,
+        "peak_observed_process_rss_mib": 56.33984375
+      }
+    },
+    "verified_output_ids": 200
+  },
+  "profile": {
+    "prefill_events": 33924,
+    "prefill_device_ms": 5723.910999999999,
+    "decode_events": 455113,
+    "decode_device_ms": 14452.416
+  }
+}
