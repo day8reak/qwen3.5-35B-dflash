@@ -381,6 +381,324 @@
       "tokenizer.json_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
       "input1024.bin_sha256": "6b896b37918e9851d36397cf775cc6ca64d653618a7957f7049d12b14e13408d",
       "prompt1024.txt_sha256": "43c7399de5786a68b543eba5c7e9a842f7f80bac4b179c2aa907b843d7002271"
+    },
+    "embedding_diagnostic": {
+      "protocol": "Profiling off. Each diagnostic process encodes the same 1K prompt once and runs three Prefills with all weights resident. Checks first token on all trials. The 200-token formal numbers are recorded separately.",
+      "lookup_source": "Wall clock around token embedding row access and getrusage(RUSAGE_SELF) around the same loop.",
+      "runs": [
+        {
+          "variant": "control",
+          "runs": [
+            {
+              "token": 248068.0,
+              "encoded_ms": 47.8209,
+              "forward_sample_ms": 6225.88,
+              "sample_ms": 5.10891,
+              "minor": 0.0,
+              "major": 329.0,
+              "lookup_ms": 825.87,
+              "stage_ms": [
+                529.777,
+                528.709,
+                528.401,
+                528.914,
+                534.888,
+                534.777,
+                533.72,
+                539.243,
+                548.715,
+                571.728
+              ],
+              "copy_ms": 7.33125,
+              "head_ms": 8.69313
+            },
+            {
+              "token": 248068.0,
+              "encoded_ms": 47.8209,
+              "forward_sample_ms": 5373.01,
+              "sample_ms": 2.10156,
+              "minor": 0.0,
+              "major": 0.0,
+              "lookup_ms": 1.11922,
+              "stage_ms": [
+                519.74,
+                530.071,
+                527.685,
+                528.08,
+                533.625,
+                534.248,
+                533.97,
+                537.561,
+                547.524,
+                563.053
+              ],
+              "copy_ms": 7.40219,
+              "head_ms": 6.82781
+            },
+            {
+              "token": 248068.0,
+              "encoded_ms": 47.8209,
+              "forward_sample_ms": 5390.3,
+              "sample_ms": 4.91422,
+              "minor": 0.0,
+              "major": 0.0,
+              "lookup_ms": 0.977813,
+              "stage_ms": [
+                520.711,
+                530.701,
+                528.222,
+                527.944,
+                533.647,
+                536.338,
+                535.086,
+                538.043,
+                547.561,
+                570.05
+              ],
+              "copy_ms": 8.06797,
+              "head_ms": 8.03281
+            }
+          ]
+        },
+        {
+          "variant": "candidate",
+          "runs": [
+            {
+              "token": 248068.0,
+              "encoded_ms": 37.0497,
+              "forward_sample_ms": 5954.23,
+              "sample_ms": 4.89531,
+              "minor": 0.0,
+              "major": 327.0,
+              "lookup_ms": 837.635,
+              "stage_ms": [
+                508.119,
+                501.082,
+                500.653,
+                500.933,
+                504.237,
+                505.621,
+                507.365,
+                512.379,
+                519.603,
+                536.218
+              ],
+              "copy_ms": 6.98,
+              "head_ms": 8.50875
+            },
+            {
+              "token": 248068.0,
+              "encoded_ms": 37.0497,
+              "forward_sample_ms": 5099.26,
+              "sample_ms": 4.86688,
+              "minor": 0.0,
+              "major": 0.0,
+              "lookup_ms": 1.23375,
+              "stage_ms": [
+                500.016,
+                501.905,
+                502.109,
+                499.37,
+                502.659,
+                503.952,
+                506.199,
+                511.031,
+                516.332,
+                534.47
+              ],
+              "copy_ms": 6.93203,
+              "head_ms": 8.17891
+            },
+            {
+              "token": 248068.0,
+              "encoded_ms": 37.0497,
+              "forward_sample_ms": 5108.09,
+              "sample_ms": 4.86125,
+              "minor": 0.0,
+              "major": 0.0,
+              "lookup_ms": 1.29406,
+              "stage_ms": [
+                500.901,
+                502.608,
+                501.699,
+                500.02,
+                503.623,
+                504.57,
+                506.937,
+                511.452,
+                518.942,
+                535.403
+              ],
+              "copy_ms": 7.60672,
+              "head_ms": 8.17609
+            }
+          ]
+        },
+        {
+          "variant": "candidate",
+          "runs": [
+            {
+              "token": 248068.0,
+              "encoded_ms": 30.4058,
+              "forward_sample_ms": 5935.73,
+              "sample_ms": 5.10828,
+              "minor": 10.0,
+              "major": 327.0,
+              "lookup_ms": 844.546,
+              "stage_ms": [
+                502.711,
+                492.746,
+                494.419,
+                498.904,
+                501.077,
+                506.902,
+                506.419,
+                511.704,
+                518.782,
+                538.103
+              ],
+              "copy_ms": 6.00625,
+              "head_ms": 8.29875
+            },
+            {
+              "token": 248068.0,
+              "encoded_ms": 30.4058,
+              "forward_sample_ms": 5097.13,
+              "sample_ms": 4.91766,
+              "minor": 0.0,
+              "major": 0.0,
+              "lookup_ms": 1.13078,
+              "stage_ms": [
+                498.733,
+                500.694,
+                498.826,
+                500.785,
+                501.465,
+                505.965,
+                505.406,
+                510.197,
+                517.204,
+                536.287
+              ],
+              "copy_ms": 7.75734,
+              "head_ms": 7.7575
+            },
+            {
+              "token": 248068.0,
+              "encoded_ms": 30.4058,
+              "forward_sample_ms": 5098.04,
+              "sample_ms": 3.70438,
+              "minor": 0.0,
+              "major": 0.0,
+              "lookup_ms": 1.17328,
+              "stage_ms": [
+                499.082,
+                501.624,
+                500.436,
+                499.32,
+                501.107,
+                506.121,
+                505.423,
+                510.651,
+                517.417,
+                536.703
+              ],
+              "copy_ms": 7.78219,
+              "head_ms": 7.49937
+            }
+          ]
+        },
+        {
+          "variant": "control",
+          "runs": [
+            {
+              "token": 248068.0,
+              "encoded_ms": 40.7969,
+              "forward_sample_ms": 6248.27,
+              "sample_ms": 4.92938,
+              "minor": 0.0,
+              "major": 327.0,
+              "lookup_ms": 833.053,
+              "stage_ms": [
+                537.262,
+                533.586,
+                530.142,
+                529.896,
+                533.936,
+                535.563,
+                535.127,
+                543.123,
+                547.792,
+                568.179
+              ],
+              "copy_ms": 7.15375,
+              "head_ms": 8.52266
+            },
+            {
+              "token": 248068.0,
+              "encoded_ms": 40.7969,
+              "forward_sample_ms": 5396.15,
+              "sample_ms": 4.95391,
+              "minor": 0.0,
+              "major": 0.0,
+              "lookup_ms": 1.12312,
+              "stage_ms": [
+                529.172,
+                532.963,
+                528.203,
+                529.117,
+                533.108,
+                533.86,
+                533.798,
+                541.197,
+                545.805,
+                567.274
+              ],
+              "copy_ms": 7.39313,
+              "head_ms": 8.18125
+            },
+            {
+              "token": 248068.0,
+              "encoded_ms": 40.7969,
+              "forward_sample_ms": 5398.82,
+              "sample_ms": 5.13469,
+              "minor": 0.0,
+              "major": 0.0,
+              "lookup_ms": 1.20344,
+              "stage_ms": [
+                529.02,
+                532.935,
+                531.158,
+                528.318,
+                533.772,
+                534.444,
+                534.072,
+                540.308,
+                545.928,
+                566.806
+              ],
+              "copy_ms": 7.59688,
+              "head_ms": 8.12219
+            }
+          ]
+        }
+      ],
+      "first_lookup_ms": [
+        825.87,
+        844.546
+      ],
+      "warm_lookup_ms": [
+        0.977813,
+        1.29406
+      ],
+      "first_major_faults": [
+        327.0,
+        329.0
+      ],
+      "warm_major_faults": [
+        0.0,
+        0.0
+      ]
     }
   }
 }
