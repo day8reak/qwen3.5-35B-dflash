@@ -202,6 +202,31 @@
       "exact": 1,
       "min_cos": 0.9726662570360552,
       "max_relative_l2": 0.2338999594686083
+    },
+    "fixed_history": {
+      "steps": 199,
+      "matched": 191,
+      "min_cos": 0.9573387418997155,
+      "max_relative_l2": 0.31477244688415656,
+      "median_cos": 0.9947451460945919,
+      "median_relative_l2": 0.10461623026939446
+    },
+    "control_concise": {
+      "generated_tokens": 127,
+      "reason": "eos",
+      "review": "同一限字提示，旧版正确写出 15 个候选 token。"
+    },
+    "operator_inputs": {
+      "1024": {
+        "widths": 16,
+        "equal_to_control": 1,
+        "max_relative_l2_vs_fp32_softmax": 0.00020686861535068601
+      },
+      "37": {
+        "widths": 16,
+        "equal_to_control": 16,
+        "max_relative_l2_vs_fp32_softmax": 0.0001988791482290253
+      }
     }
   },
   "memory": {
@@ -240,5 +265,122 @@
     "candidate_window_softmax_ms": 51.046,
     "prefill_entry": "custom wide NNRT profiler (10 separate weight groups and LM head)",
     "decode_entry": "cann-local-lm T1 in the same diagnostic harness"
+  },
+  "deployment_replay": {
+    "prompt_tokens": 1024,
+    "matched_generated_ids": 200,
+    "ttft_ms": 6003.767,
+    "switch_ms": 12119.3447,
+    "decode_compute_tok_s": 9.4862
+  },
+  "timing_recheck": {
+    "prior_control_report": "target40-guarded-router.json",
+    "prior_same_graph_ms": [
+      5757.6313,
+      5778.3617,
+      5773.3227,
+      5750.9911
+    ],
+    "this_run_same_graph_mean_ms": 6298.844225,
+    "prior_thermal_or_frequency_samples_available": false,
+    "clock_crossover": {
+      "purpose": "no profiling, read-only frequency and thermal samples through first token",
+      "trials": [
+        {
+          "ttft_ms": 6285.8173,
+          "switch_ms": 12263.457,
+          "decode_compute_tok_s": 9.6492,
+          "decode_with_switch_tok_s": 6.051,
+          "first_to_last_ms": 32886.9161,
+          "tag": "control",
+          "matched_ids": 200,
+          "samples": 20,
+          "npu_hz": {
+            "516000000": 2,
+            "1270000000": 18
+          },
+          "ddr_hz": {
+            "418000000": 1,
+            "749000000": 1,
+            "3197000000": 18
+          },
+          "soc_c": [
+            60.0,
+            60.0
+          ]
+        },
+        {
+          "ttft_ms": 5970.7775,
+          "switch_ms": 12278.898,
+          "decode_compute_tok_s": 9.9103,
+          "decode_with_switch_tok_s": 6.1498,
+          "first_to_last_ms": 32358.932,
+          "tag": "candidate",
+          "matched_ids": 200,
+          "samples": 19,
+          "npu_hz": {
+            "516000000": 1,
+            "1270000000": 18
+          },
+          "ddr_hz": {
+            "418000000": 1,
+            "3197000000": 18
+          },
+          "soc_c": [
+            60.0,
+            60.0
+          ]
+        },
+        {
+          "ttft_ms": 6001.1264,
+          "switch_ms": 12572.0109,
+          "decode_compute_tok_s": 9.7915,
+          "decode_with_switch_tok_s": 6.0494,
+          "first_to_last_ms": 32895.7366,
+          "tag": "candidate",
+          "matched_ids": 200,
+          "samples": 19,
+          "npu_hz": {
+            "516000000": 2,
+            "1270000000": 17
+          },
+          "ddr_hz": {
+            "418000000": 1,
+            "749000000": 1,
+            "3197000000": 17
+          },
+          "soc_c": [
+            60.0,
+            60.0
+          ]
+        },
+        {
+          "ttft_ms": 6332.5906,
+          "switch_ms": 12369.0345,
+          "decode_compute_tok_s": 9.9167,
+          "decode_with_switch_tok_s": 6.1351,
+          "first_to_last_ms": 32436.2316,
+          "tag": "control",
+          "matched_ids": 200,
+          "samples": 20,
+          "npu_hz": {
+            "516000000": 2,
+            "1270000000": 18
+          },
+          "ddr_hz": {
+            "749000000": 2,
+            "3197000000": 18
+          },
+          "soc_c": [
+            60.0,
+            60.0
+          ]
+        }
+      ],
+      "target_request_sha256": "0978495a804a120ad901f30c9a16bcd34941820df610de94f006750cd51f7866",
+      "tokenizer.json_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+      "input1024.bin_sha256": "6b896b37918e9851d36397cf775cc6ca64d653618a7957f7049d12b14e13408d",
+      "prompt1024.txt_sha256": "43c7399de5786a68b543eba5c7e9a842f7f80bac4b179c2aa907b843d7002271"
+    }
   }
 }
