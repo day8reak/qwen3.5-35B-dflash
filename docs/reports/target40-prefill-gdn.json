@@ -1,0 +1,166 @@
+{
+  "valid_input_tokens": 1024,
+  "output_tokens": 200,
+  "backend": "KirinX90, batch 1",
+  "native_prefill_ms": [
+    6482.032,
+    6303.44,
+    6314.021
+  ],
+  "native_decode_tok_s_199_steps": 11.299831547335334,
+  "decode_graph": "unchanged exact T1",
+  "full_request_profile": {
+    "baseline": {
+      "Prefill": {
+        "events": 34884,
+        "sum_device_ms": 7426.496999999999
+      },
+      "Decode": {
+        "events": 455113,
+        "sum_device_ms": 14463.925
+      }
+    },
+    "candidate": {
+      "Prefill": {
+        "events": 33924,
+        "sum_device_ms": 6077.985999999999
+      },
+      "Decode": {
+        "events": 455113,
+        "sum_device_ms": 14478.935
+      }
+    },
+    "matched_native_ids": 200,
+    "prefill_recurrence": {
+      "before": {
+        "events": {
+          "X90Sigmoid": 480,
+          "X90GdrDecayLookup": 480,
+          "X90FloatGateGdr": 480
+        },
+        "device_us": {
+          "X90Sigmoid": 1242,
+          "X90GdrDecayLookup": 212329,
+          "X90FloatGateGdr": 2024650
+        },
+        "total_us": 2238221
+      },
+      "after": {
+        "events": {
+          "X90ChunkGatesGdr": 480
+        },
+        "device_us": {
+          "X90ChunkGatesGdr": 913829
+        },
+        "total_us": 913829
+      }
+    }
+  },
+  "quality": {
+    "full_prefill_logits_cpu": {
+      "cos": 0.9572753456456038,
+      "relative_l2": 0.3126471699767524,
+      "max_abs": 4.55078125,
+      "argmax": 248068,
+      "reference_argmax": 248068
+    },
+    "full_prefill_logits_stable": {
+      "elements": 248320,
+      "exact": false,
+      "cos": 0.9839107188437373,
+      "relative_l2": 0.18023779180832988
+    },
+    "common_free_prefix_stable": 27,
+    "common_free_prefix_cpu": 33,
+    "cpu_reference_tokens": 33,
+    "state": {
+      "count": 80,
+      "worst_cos": 0.9318707645608105,
+      "worst_relative_l2": 0.36883237490420107,
+      "exact": 1
+    },
+    "taps": {
+      "count": 8,
+      "worst_cos": 0.9636492639601755,
+      "worst_relative_l2": 0.2704803477957079,
+      "exact": 0
+    }
+  },
+  "teacher_forced": {
+    "checked": 199,
+    "top1_matches": 185,
+    "checkpoints": [
+      {
+        "position": 1024,
+        "stable": {
+          "cos": 0.9964364044030757,
+          "relative_l2": 0.08445527605590145,
+          "top1": 198,
+          "ref_top1": 198
+        },
+        "cpu": {
+          "cos": 0.9962888050847554,
+          "relative_l2": 0.08609438332922688,
+          "top1": 198,
+          "ref_top1": 198
+        }
+      },
+      {
+        "position": 1047,
+        "stable": {
+          "cos": 0.9960156243729233,
+          "relative_l2": 0.09138468405816412,
+          "top1": 8222,
+          "ref_top1": 8222
+        },
+        "cpu": {
+          "cos": 0.9967039937822382,
+          "relative_l2": 0.08154233159106995,
+          "top1": 8222,
+          "ref_top1": 8222
+        }
+      },
+      {
+        "position": 1087,
+        "stable": {
+          "cos": 0.9910050748549778,
+          "relative_l2": 0.13472922193745002,
+          "top1": 11,
+          "ref_top1": 11
+        }
+      },
+      {
+        "position": 1151,
+        "stable": {
+          "cos": 0.9974153677016722,
+          "relative_l2": 0.07464642641556235,
+          "top1": 2824,
+          "ref_top1": 2824
+        }
+      },
+      {
+        "position": 1222,
+        "stable": {
+          "cos": 0.9903607922811539,
+          "relative_l2": 0.1386559230518101,
+          "top1": 318,
+          "ref_top1": 318
+        }
+      }
+    ]
+  },
+  "qa_1k": {
+    "arithmetic": {
+      "valid_input_tokens": 1024,
+      "question": "小李买了 3 本书，每本 12 元，付了 50 元。应找回多少钱？只回答金额。",
+      "answer": "14 元",
+      "eos": true
+    },
+    "reading": {
+      "valid_input_tokens": 1024,
+      "question": "小王把红钥匙放在抽屉里，把蓝钥匙放在背包里。他只带背包出门了。他带走了哪把钥匙？只回答颜色。",
+      "answer": "蓝",
+      "eos": true
+    }
+  }
+}
