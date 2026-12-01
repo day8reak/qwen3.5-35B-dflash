@@ -1625,7 +1625,12 @@
           "prefill_ms": 13931.639,
           "decode_tok_s": 9.529663459934913,
           "prefill_outputs_equal": null,
-          "generated_ids_equal": 2
+          "generated_ids_equal": 2,
+          "first_logits_vs_exact_wide": {
+            "cos": 0.964987382,
+            "relative_l2": 0.262356768,
+            "byte_equal": false
+          }
         }
       ],
       "exact-wide": [
@@ -1635,7 +1640,12 @@
           "prefill_ms": 246092.072,
           "decode_tok_s": 1.706480091509995,
           "prefill_outputs_equal": null,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "fast-tile8": [
@@ -1645,7 +1655,12 @@
           "prefill_ms": 95079.276,
           "decode_tok_s": 2.7548166678116375,
           "prefill_outputs_equal": null,
-          "generated_ids_equal": 2
+          "generated_ids_equal": 2,
+          "first_logits_vs_exact_wide": {
+            "cos": 0.964987382,
+            "relative_l2": 0.262356768,
+            "byte_equal": false
+          }
         }
       ],
       "reference-v10-swap": [
@@ -1655,7 +1670,12 @@
           "prefill_ms": 29070.269,
           "decode_tok_s": 7.428175347650214,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v11-swap": [
@@ -1665,7 +1685,12 @@
           "prefill_ms": 26563.57,
           "decode_tok_s": 7.887611397105493,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v12-swap": [
@@ -1675,7 +1700,12 @@
           "prefill_ms": 25391.395,
           "decode_tok_s": 8.122538648688781,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v13-swap": [
@@ -1685,7 +1715,12 @@
           "prefill_ms": 23078.932,
           "decode_tok_s": 7.9973728630145,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v13-swap-bandwidth": [
@@ -1695,7 +1730,12 @@
           "prefill_ms": 60239.487,
           "decode_tok_s": 2.9469528231531767,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v13-swap-extreme": [
@@ -1705,7 +1745,12 @@
           "prefill_ms": 20601.0,
           "decode_tok_s": 9.008103633728254,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v14-exactl1-swap": [
@@ -1715,7 +1760,12 @@
           "prefill_ms": 21391.262,
           "decode_tok_s": 8.09801431627706,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v14-rounded-swap": [
@@ -1725,7 +1775,12 @@
           "prefill_ms": 22900.886,
           "decode_tok_s": 8.169050327476805,
           "prefill_outputs_equal": 25,
-          "generated_ids_equal": 24
+          "generated_ids_equal": 24,
+          "first_logits_vs_exact_wide": {
+            "cos": 0.985025559,
+            "relative_l2": 0.176345483,
+            "byte_equal": false
+          }
         }
       ],
       "reference-v14-swap": [
@@ -1735,7 +1790,12 @@
           "prefill_ms": 23234.534,
           "decode_tok_s": 8.056021574025776,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap",
@@ -1743,7 +1803,12 @@
           "prefill_ms": 23192.658,
           "decode_tok_s": 8.278027915062259,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap",
@@ -1751,7 +1816,12 @@
           "prefill_ms": 23168.955,
           "decode_tok_s": 8.174634721556615,
           "prefill_outputs_equal": null,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap",
@@ -1759,7 +1829,12 @@
           "prefill_ms": 23254.56,
           "decode_tok_s": 8.168652032016011,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap",
@@ -1767,7 +1842,12 @@
           "prefill_ms": 23218.436,
           "decode_tok_s": 8.152415522504871,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v14-swap-extreme": [
@@ -1777,7 +1857,12 @@
           "prefill_ms": 20513.53,
           "decode_tok_s": 9.052840866334238,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap-extreme",
@@ -1785,7 +1870,12 @@
           "prefill_ms": 20444.122,
           "decode_tok_s": 9.04040864907196,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap-extreme",
@@ -1793,7 +1883,12 @@
           "prefill_ms": 20538.483,
           "decode_tok_s": 9.354567031173216,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v15-swap": [
@@ -1803,7 +1898,12 @@
           "prefill_ms": 22340.231,
           "decode_tok_s": 8.177498743348435,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v16-attn-swap": [
@@ -1813,7 +1913,12 @@
           "prefill_ms": 21846.678,
           "decode_tok_s": 8.107450062541377,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v16-swap": [
@@ -1823,7 +1928,12 @@
           "prefill_ms": 21632.338,
           "decode_tok_s": 8.143133900349927,
           "prefill_outputs_equal": 25,
-          "generated_ids_equal": 24
+          "generated_ids_equal": 24,
+          "first_logits_vs_exact_wide": {
+            "cos": 0.985025559,
+            "relative_l2": 0.176345483,
+            "byte_equal": false
+          }
         }
       ],
       "reference-v16-swap-extreme": [
@@ -1833,7 +1943,12 @@
           "prefill_ms": 19147.728,
           "decode_tok_s": 8.670040215439661,
           "prefill_outputs_equal": 25,
-          "generated_ids_equal": 24
+          "generated_ids_equal": 24,
+          "first_logits_vs_exact_wide": {
+            "cos": 0.985025559,
+            "relative_l2": 0.176345483,
+            "byte_equal": false
+          }
         }
       ],
       "reference-v17-swap-extreme": [
@@ -1843,7 +1958,12 @@
           "prefill_ms": 18769.974,
           "decode_tok_s": 9.158562769640968,
           "prefill_outputs_equal": 25,
-          "generated_ids_equal": 24
+          "generated_ids_equal": 24,
+          "first_logits_vs_exact_wide": {
+            "cos": 0.985025559,
+            "relative_l2": 0.176345483,
+            "byte_equal": false
+          }
         }
       ],
       "reference-v18-swap": [
@@ -1853,7 +1973,12 @@
           "prefill_ms": 21383.258,
           "decode_tok_s": 8.190909626110573,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v18-swap-extreme": [
@@ -1863,7 +1988,12 @@
           "prefill_ms": 18850.608,
           "decode_tok_s": 8.974445267101927,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v19-swap": [
@@ -1873,7 +2003,12 @@
           "prefill_ms": 21400.611,
           "decode_tok_s": 9.019930946791145,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap",
@@ -1881,7 +2016,12 @@
           "prefill_ms": 21409.711,
           "decode_tok_s": 8.80907621144756,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap",
@@ -1889,7 +2029,12 @@
           "prefill_ms": 21501.319,
           "decode_tok_s": 8.367119937957805,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap",
@@ -1897,7 +2042,12 @@
           "prefill_ms": 21467.343,
           "decode_tok_s": 8.66373291010998,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v19-swap-extreme": [
@@ -1907,7 +2057,12 @@
           "prefill_ms": 19003.413,
           "decode_tok_s": 9.871241987327794,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap-extreme",
@@ -1915,7 +2070,12 @@
           "prefill_ms": 18972.971,
           "decode_tok_s": 9.659129326082548,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap-extreme",
@@ -1923,7 +2083,12 @@
           "prefill_ms": 18951.003,
           "decode_tok_s": 9.72970573417167,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         },
         {
           "transport": "swap-extreme",
@@ -1931,7 +2096,12 @@
           "prefill_ms": 18952.266,
           "decode_tok_s": 9.226355661594575,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v20-swap": [
@@ -1941,7 +2111,12 @@
           "prefill_ms": 17367.807,
           "decode_tok_s": 8.855057649192503,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v20-swap-extreme": [
@@ -1951,7 +2126,12 @@
           "prefill_ms": 15397.973,
           "decode_tok_s": 9.871019704097677,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v21-swap": [
@@ -1961,7 +2141,12 @@
           "prefill_ms": 17465.791,
           "decode_tok_s": 9.31795753864987,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v21-swap-extreme": [
@@ -1971,7 +2156,12 @@
           "prefill_ms": 15298.555,
           "decode_tok_s": 9.828601476010226,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v22-swap": [
@@ -1981,7 +2171,12 @@
           "prefill_ms": 15936.734,
           "decode_tok_s": 8.974696963747833,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v22-swap-extreme": [
@@ -1991,7 +2186,12 @@
           "prefill_ms": 14036.265,
           "decode_tok_s": 9.670995746877402,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v23-swap": [
@@ -2001,7 +2201,12 @@
           "prefill_ms": 14185.003,
           "decode_tok_s": 9.196765957251133,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v23-swap-extreme": [
@@ -2011,7 +2216,12 @@
           "prefill_ms": 12700.448,
           "decode_tok_s": 9.058071010181555,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v3-slices": [
@@ -2021,7 +2231,12 @@
           "prefill_ms": 90387.951,
           "decode_tok_s": 2.85902726243315,
           "prefill_outputs_equal": null,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v4-slices": [
@@ -2031,7 +2246,12 @@
           "prefill_ms": 80949.403,
           "decode_tok_s": 4.21905380071484,
           "prefill_outputs_equal": null,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v5-slices": [
@@ -2041,7 +2261,12 @@
           "prefill_ms": 58220.933,
           "decode_tok_s": 5.309957132052329,
           "prefill_outputs_equal": null,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v6-slices": [
@@ -2051,7 +2276,12 @@
           "prefill_ms": 48841.813,
           "decode_tok_s": 5.834913166463326,
           "prefill_outputs_equal": null,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v6-slices-swap": [
@@ -2061,7 +2291,12 @@
           "prefill_ms": 48757.414,
           "decode_tok_s": 6.202615410320455,
           "prefill_outputs_equal": null,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v7-slices-swap": [
@@ -2071,7 +2306,12 @@
           "prefill_ms": 38268.14,
           "decode_tok_s": 7.38180178247445,
           "prefill_outputs_equal": null,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v8-slices-swap": [
@@ -2081,7 +2321,12 @@
           "prefill_ms": 35495.138,
           "decode_tok_s": 7.509653424800913,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ],
       "reference-v9-swap": [
@@ -2091,7 +2336,12 @@
           "prefill_ms": 30467.112,
           "decode_tok_s": 7.439083783843473,
           "prefill_outputs_equal": 81,
-          "generated_ids_equal": 33
+          "generated_ids_equal": 33,
+          "first_logits_vs_exact_wide": {
+            "cos": 1.0,
+            "relative_l2": 0.0,
+            "byte_equal": true
+          }
         }
       ]
     }
