@@ -1,0 +1,230 @@
+{
+  "entry": "cann-local-lm ModelExecutor + Tokenizer + Sampler",
+  "prefill": "Same ten resident four-layer Q/K RMS graphs and vocabulary head, engine ForwardRaw",
+  "device": "KirinX90 CPro, compute EXTREME, default bandwidth",
+  "valid_input_tokens": 1024,
+  "generated_tokens": 200,
+  "formal_profile_enabled": false,
+  "order": "ABBA",
+  "trials": [
+    {
+      "ttft_ms": 5973.8655,
+      "switch_ms": 10302.1666,
+      "decode_compute_tok_s": 9.9398,
+      "decode_with_switch_tok_s": 6.5628,
+      "first_to_last_ms": 30322.5967,
+      "variant": "control",
+      "matched_ids": 200,
+      "start_mem_available_kb": 25614336,
+      "first_to_last_tok_s": 6.5627624826735245,
+      "reference_sha256": "bf76a4644d8ec4954a24620c72ee43e06d6574a23b2a6d3818a58b5166bf7ca4"
+    },
+    {
+      "ttft_ms": 5931.5063,
+      "switch_ms": 9905.6944,
+      "decode_compute_tok_s": 10.4422,
+      "decode_with_switch_tok_s": 6.8709,
+      "first_to_last_ms": 28962.9161,
+      "variant": "candidate",
+      "matched_ids": 200,
+      "start_mem_available_kb": 25639936,
+      "first_to_last_tok_s": 6.870855107024255,
+      "reference_sha256": "f4a9b6db6d7e81fa7299bf3f425666ce7b53219592781039d0b907f74e76eddb"
+    },
+    {
+      "ttft_ms": 5987.0486,
+      "switch_ms": 10264.583,
+      "decode_compute_tok_s": 10.3742,
+      "decode_with_switch_tok_s": 6.758,
+      "first_to_last_ms": 29446.7558,
+      "variant": "candidate",
+      "matched_ids": 200,
+      "start_mem_available_kb": 25346048,
+      "first_to_last_tok_s": 6.757960073822462,
+      "reference_sha256": "f4a9b6db6d7e81fa7299bf3f425666ce7b53219592781039d0b907f74e76eddb"
+    },
+    {
+      "ttft_ms": 5905.1872,
+      "switch_ms": 10418.755,
+      "decode_compute_tok_s": 10.006,
+      "decode_with_switch_tok_s": 6.5662,
+      "first_to_last_ms": 30306.8892,
+      "variant": "control",
+      "matched_ids": 200,
+      "start_mem_available_kb": 25589760,
+      "first_to_last_tok_s": 6.566163841058289,
+      "reference_sha256": "bf76a4644d8ec4954a24620c72ee43e06d6574a23b2a6d3818a58b5166bf7ca4"
+    }
+  ],
+  "free_generation": {
+    "common_prefix": 24,
+    "matched_ids": 26
+  },
+  "fixed_history": {
+    "steps": 199,
+    "vocabulary": 248320,
+    "matched": 189,
+    "min_cos": 0.8036796726191395,
+    "max_relative_l2": 0.6385058871718474
+  },
+  "logit_distribution": {
+    "cos": {
+      "min": 0.8036796726191395,
+      "p05": 0.987548741929391,
+      "median": 0.9960406523959383,
+      "p95": 0.9999999999999999,
+      "max": 1.0000000000000002
+    },
+    "relative_l2": {
+      "min": 0.0,
+      "p05": 0.0,
+      "median": 0.09217940532293856,
+      "p95": 0.17104578238429582,
+      "max": 0.6385058871718474
+    },
+    "lowest_cosine_step": {
+      "position": 1180,
+      "control_top5": [
+        20,
+        24,
+        23,
+        22,
+        21
+      ],
+      "candidate_top5": [
+        20,
+        15,
+        33,
+        18,
+        21
+      ],
+      "control_logit_mean": -3.356029076128478,
+      "candidate_logit_mean": -1.588166425176944,
+      "centered_cos": 0.6011866282921133
+    }
+  },
+  "prefill_logits_vs_w4_cpu": {
+    "cos": 0.941425310074275,
+    "relative_l2": 0.3608954312972313,
+    "argmax": 248068,
+    "ref_argmax": 248068
+  },
+  "qa": {
+    "arithmetic": {
+      "answer": "14 元",
+      "matched": true,
+      "reached_eos": true,
+      "valid_input": 1024,
+      "prompt_sha256": "a4c5b5ceaf61819c5b0d093c2d2230e3d65b3e30e5575204fe5e6a4b883ccf09"
+    },
+    "reading": {
+      "answer": "蓝",
+      "matched": true,
+      "reached_eos": true,
+      "valid_input": 1024,
+      "prompt_sha256": "4d3988ffc894697cb28f78901fa904535fdb3d356bf2e10b21d5bb70e6db44fa"
+    }
+  },
+  "device_profile": {
+    "control": {
+      "engine_entry": "native multi-stage profiler + engine T1",
+      "events_per_request": 455113,
+      "steps": 199,
+      "tasks_per_step": 2287,
+      "sum_device_ms_per_step": 72.62520603015075,
+      "device_ms_per_step": {
+        "X90DecodeRoutedGmmFp32": 20.681316582914576,
+        "X90DecodeQLinear": 16.775442211055278,
+        "AdnFusedInferAttention": 6.659346733668342,
+        "X90ExactLmHead": 5.255814070351758,
+        "DynamicQuant": 3.8974572864321613,
+        "X90FloatGateGdr": 3.6270452261306536,
+        "X90DecodeQLinearExtra": 3.356467336683417,
+        "X90GdrDecayFp32": 3.0846482412060303,
+        "X90PagedCacheUpdate": 1.8628542713567842,
+        "GatherV2": 1.3451306532663316,
+        "X90MainRouter": 1.327356783919598,
+        "X90ConcatPair": 1.0120954773869346,
+        "TargetGdnGate": 0.928502512562814,
+        "X90OffsetRmsnorm": 0.5823366834170854,
+        "TargetGdnConv4": 0.3905929648241206,
+        "X90WeightedExpertSum": 0.27473366834170854,
+        "Mul": 0.26887437185929647,
+        "Cast": 0.2372211055276382,
+        "MoeInitRoutingV3": 0.22680402010050252,
+        "X90Sigmoid": 0.18982412060301507,
+        "Add": 0.17546733668341707,
+        "SiluPatch": 0.17290954773869346,
+        "TargetExpertSwiglu": 0.16105025125628142,
+        "X90SharedGateDot": 0.13191457286432162
+      },
+      "prefill_events": 33924,
+      "all_200_ids_verified": true
+    },
+    "candidate": {
+      "engine_entry": "native multi-stage profiler + engine T1",
+      "events_per_request": 405363,
+      "steps": 199,
+      "tasks_per_step": 2037,
+      "sum_device_ms_per_step": 68.8453216080402,
+      "device_ms_per_step": {
+        "X90DecodeRoutedGmmFp32": 20.83156281407035,
+        "X90DecodeQLinear": 16.677502512562814,
+        "AdnFusedInferAttention": 6.649542713567839,
+        "X90ExactLmHead": 5.254422110552764,
+        "X90StepGatesGdr": 4.120763819095478,
+        "X90DecodeQLinearExtra": 3.215738693467337,
+        "DynamicQuant": 2.760396984924623,
+        "X90PagedCacheUpdate": 1.8927587939698491,
+        "X90MainRouter": 1.391824120603015,
+        "GatherV2": 1.323608040201005,
+        "X90ConcatPair": 1.051286432160804,
+        "TargetGdnGate": 0.9399447236180904,
+        "X90OffsetRmsnorm": 0.5395678391959798,
+        "TargetGdnConv4": 0.39006532663316584,
+        "X90WeightedExpertSum": 0.2696582914572864,
+        "Mul": 0.2601256281407035,
+        "MoeInitRoutingV3": 0.2445829145728643,
+        "Cast": 0.24147236180904522,
+        "Add": 0.1862110552763819,
+        "TargetExpertSwiglu": 0.16158291457286433,
+        "X90SharedGateDot": 0.15781909547738693,
+        "SiluPatch": 0.15602010050251255,
+        "X90Sigmoid": 0.1288643216080402
+      },
+      "prefill_events": 33924,
+      "all_200_ids_verified": true
+    }
+  },
+  "memory_and_timing_diagnostic": {
+    "diagnostic": "instrumented cann-local-lm, separate from formal times",
+    "mean_step_ms": {
+      "steps": 199.0,
+      "fill": 0.01277,
+      "forward": 95.86017,
+      "sample": 1.78036,
+      "other": 0.00503
+    },
+    "before_available_gib": 24.3564453125,
+    "phases": {
+      "prefill": {
+        "samples": 45,
+        "min_available_gib": 5.412109375,
+        "peak_process_rss_mib": 190.01953125
+      },
+      "switch": {
+        "samples": 27,
+        "min_available_gib": 5.35546875,
+        "peak_process_rss_mib": 222.3984375
+      },
+      "decode": {
+        "samples": 61,
+        "min_available_gib": 6.212890625,
+        "peak_process_rss_mib": 56.98046875
+      }
+    },
+    "matched_ids": 200,
+    "max_sample_gap_s": 0.48
+  },
+  "status": "Measured speed candidate; accuracy outlier at position 1180 remains under investigation"
+}

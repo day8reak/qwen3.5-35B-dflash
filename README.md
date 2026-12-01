@@ -4,7 +4,7 @@
 
 ## 40 层 Target 的 1K 性能（2026-12-01）
 
-蓝区 CPro 上使用 `cann-local-lm` 引擎验收。40 层 Target 的 Q/K RMSNorm 分行向量化版在 1,024 个有效输入 token 上，首 token 从对照的 **6.367–6.377 秒降到 5.927–5.930 秒**。Decode 就绪后 **9.66–9.98 token/s**，计入换图后 **6.30–6.50 token/s**。首步对 W4 CPU 的余弦为 0.94143，相对 L2 误差为 0.36090，两道中文题均答对。[版本总结、精度与历次优化](docs/reports/target40-performance.md)
+蓝区 CPro 上使用 `cann-local-lm` 引擎验收。40 层 Target 的 Q/K RMSNorm 分行向量化版在 1,024 个有效输入 token 上，首 token 从对照的 **6.367–6.377 秒降到 5.927–5.930 秒**。Decode 就绪后 **9.66–9.98 token/s**，计入换图后 **6.30–6.50 token/s**。首步对 W4 CPU 的余弦为 0.94143，相对 L2 误差为 0.36090，两道中文题均答对。另测 T1 门控融合与量化去重，Decode 就绪后达 **10.37–10.44 token/s**。固定历史有一步 logits 余弦降到 0.804，列为候选。[版本总结、精度与历次优化](docs/reports/target40-performance.md)
 
 ## 运行第一个 OMC
 
