@@ -1,0 +1,55 @@
+{
+  "device": "KirinX90 CPro",
+  "profile_enabled": false,
+  "valid_prompt_tokens": 1024,
+  "generated_tokens": 200,
+  "compute_mode": "EXTREME",
+  "bandwidth": "default",
+  "prefill_weights_resident": true,
+  "engine_entry": "target40_phased via cann-local-lm ModelExecutor::Forward",
+  "prefill_chunks": 16,
+  "prefill_chunk_tokens": 64,
+  "decode_steps": 199,
+  "trials_by_version": {
+    "V23": [
+      {
+        "ttft_ms": 12663.5128,
+        "switch_ms": 9831.0275,
+        "decode_ready_tok_s": 8.7925,
+        "decode_ready_ms_per_token": 113.7333,
+        "first_to_last_ms": 32468.0108,
+        "first_to_last_tok_s": 6.1291,
+        "matched_output_ids": 200
+      },
+      {
+        "ttft_ms": 12755.6408,
+        "switch_ms": 10443.003,
+        "decode_ready_tok_s": 8.7858,
+        "decode_ready_ms_per_token": 113.82,
+        "first_to_last_ms": 33097.1,
+        "first_to_last_tok_s": 6.0126,
+        "matched_output_ids": 200
+      }
+    ],
+    "exact_prefill_lookup_decode_head_fusion": [
+      {
+        "ttft_ms": 11629.1791,
+        "switch_ms": 9975.5152,
+        "decode_ready_tok_s": 9.8038,
+        "decode_ready_ms_per_token": 102.0013,
+        "first_to_last_ms": 30278.1659,
+        "first_to_last_tok_s": 6.5724,
+        "matched_output_ids": 200
+      },
+      {
+        "ttft_ms": 11607.6983,
+        "switch_ms": 10777.3444,
+        "decode_ready_tok_s": 9.6542,
+        "decode_ready_ms_per_token": 103.5819,
+        "first_to_last_ms": 31394.2836,
+        "first_to_last_tok_s": 6.3387,
+        "matched_output_ids": 200
+      }
+    ]
+  }
+}

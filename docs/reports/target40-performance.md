@@ -1,14 +1,21 @@
 # Qwen3.5-35B-A3B · 40 层 Target 性能
 
-**当前版本（2026-12-01）** 在十个全注意力层的 Prefill 使用 FP16 矩阵核，Decode 沿用精确 T1 图。同一条 1K 请求，原生 Prefill 从 **9.06 秒降至 7.59 秒**（减少 16.2%），接续 Decode 从 **11.35 变为 11.00 token/s**。
-
-**最新候选**继续融合 GDN 门控与递推。原生 1K Prefill 两个热态样本为 **6.303、6.314 秒**，对独立 W4 CPU 的首步 cos 为 **0.95728**、相对 L2 误差 **0.31265**。两道 1K 中文题仍答对，数值误差高于当前版。
-
-**正式验收**使用蓝区 CPro 的 `model_run_tool` 单独计时。1,024 个有效 token 的完整 Prefill 目标为 **≤2.3 秒**，单步 Decode 目标为 **≤76.92 ms/token**（≥13 token/s）。两项正式时延均待测。当前板端工具执行 `-h` 返回 126。
+正式性能以蓝区 CPro 的 `cann-local-lm` 引擎实测为准。固定 batch 1、1,024 个有效输入 token，关闭 profiling，贪心生成 200 个 token。Target 目标为首 token ≤2.3 s、Decode 就绪后 ≥13 tok/s（≤76.92 ms/token）。DFlash 目标为首 token ≤2.3 s、首末 token 间实际输出 ≥18 tok/s。自写 runner 的设备 trace 用来定位和复测算子热点。
 
 [早期适配](#original-cpro) · [V2–V23](#target-v2-v23) · [V23 之后](#target-after-v23) · [部署与执行](#runtime) · [Draft 与 DFlash](#dflash)
 
 ## 版本总结
+
+下表两版都通过引擎 `ModelExecutor::Forward` 执行 16 个 T64 Prefill 块和 199 步 T1 Decode。Prefill 权重已装载，从开始分词计到选出首个 token。换图含卸载 Prefill、等待设备释放内存、加载 Decode 和绑定状态。含换图吞吐按首 token 到第 200 个 token 的实际间隔计算。
+
+| 引擎版本 | 1K 首 token | Prefill → Decode 换图 | Decode 就绪后 | 含换图吞吐 | 输出回归 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 精确查表 + 八头 GDN 融合 | 11.608–11.629 s | 9.98–10.78 s | 9.65–9.80 tok/s（102.00–103.58 ms/token） | 6.34–6.57 tok/s | 两轮各 200/200 ID |
+| V23 基线（12 月 1 日复测） | 12.664–12.756 s | 9.83–10.44 s | 8.79 tok/s（113.73–113.82 ms/token） | 6.01–6.13 tok/s | 两轮各 200/200 ID |
+
+宽 MoE、FP16 全注意力和最新分块 GDN 候选的 Prefill 通过适配器直接执行 NNRT，Decode 通过引擎执行。最新候选两轮首 token 为 6.360–6.405 s，引擎 Decode 就绪后为 9.86–9.90 tok/s。该候选的双阶段引擎结果待测。[引擎逐轮数据](target40-engine-timings.json) · [适配器实验明细](target40-experiments.md)
+
+### 原生 runner 的优化对照
 
 下表为蓝区真机、batch 1、关闭 profiling 的**原生 runner 参考值**。Prefill 含首 token 选择。Decode 是随后 199 步的平均速度，括号内为每 token 平均时延。早期 V20–V23 取各自两至三轮中位数。后续同条件对照和单阶段实验列在表下。
 

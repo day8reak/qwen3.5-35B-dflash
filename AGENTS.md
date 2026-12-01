@@ -4,4 +4,6 @@
 
 模型改动保留 Target、Draft 和 DFlash 的输入输出语义、量化约定及状态提交条件。整网结论需要对应权重版本、输入、模型产物和板端输出。涉及历史实现时，按 [模型复现说明](docs/model-reproduction.md) 核对来源和当前验证范围。
 
+正式性能取蓝区 CPro 关闭 profiling 的 `cann-local-lm` 请求，记录引擎入口、模型版本、物理块长、运行档和权重装载状态。Target 用 1,024 个有效输入 token 生成 200 个 token，报告首 token、换图时间、Decode 就绪后及含换图的吞吐。DFlash 报告实际发射的 token。自写 runner 采集算子 profiling，复核热点、融合和精度。若有阶段直接执行 NNRT，在实验明细中注明。原始 trace 放在 Windows E 盘的 `CPro-Profiling` 目录。
+
 每次确认一项蓝区 Target 性能优化有效后，在 [40 层 Target 性能优化记录](docs/reports/target40-performance.md) 追加具体改动、测量口径、实测收益和精度对照，将这项记录推送到当前外部直通分支。
