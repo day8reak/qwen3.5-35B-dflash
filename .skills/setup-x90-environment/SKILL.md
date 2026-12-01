@@ -9,7 +9,7 @@ description: 在 x86_64 Linux 或 WSL2 配置公开的 CANN 9.3.0 mobile-station
 
 ## 连接设备
 
-Linux x86-64 / WSL2 可使用 DevEco Command Line Tools 中的 Linux toolchains，或已保存的 HDC 离线 ZIP。将同版 `hdc` 和 `libusb_shared.so` 安装到新的用户目录。安装器接受 SDK ZIP、已解压的 toolchains 目录和两文件离线包。本项目 D 盘工具包名为 `hdc-linux-x86_64-3.2.0e.zip`，配套 SHA-256 文件可用于检查离线副本。[华为开发者工具下载](https://developer.huawei.com/consumer/cn/deveco-studio/resources/) · [HDC 使用说明](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/hdc)
+Linux x86-64 / WSL2 可使用 DevEco Command Line Tools 中的 Linux toolchains，或已保存的 HDC 离线 ZIP。将同版 `hdc` 和 `libusb_shared.so` 安装到新的用户目录。安装器接受 SDK ZIP、已解压的 toolchains 目录和两文件离线包。本项目的离线工具包名为 `hdc-linux-x86_64-3.2.0e.zip`，配套 SHA-256 文件可用于检查离线副本。[华为开发者工具下载](https://developer.huawei.com/consumer/cn/deveco-studio/resources/) · [HDC 使用说明](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/hdc)
 
 ```bash
 python3 "$SKILL_DIR/scripts/install-hdc.py" "$HDC_PACKAGE" "$HOME/.local/share/hdc-3.2.0e"

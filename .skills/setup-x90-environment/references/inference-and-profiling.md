@@ -56,12 +56,13 @@ cllm generate --config testcase.json --prompt "小李买了 3 本书，每本 12
 
 ## 先用 Add 检查 profiling 整条链路
 
-`CASE_DIR` 是入口页编译的 Add 用例，`CANN_ENGINE_ROOT` 提供公开的 `hiai_options.h`，`OHOS_NATIVE_SDK` 提供交叉编译器和 NNRT。选择支持 HiAI 维护采集且能将新目录授权给 hiaiserver 的调试设备。WSL 可将输出根指向已挂载的 E 盘。
+`CASE_DIR` 是入口页编译的 Add 用例，`CANN_ENGINE_ROOT` 提供公开的 `hiai_options.h`，`OHOS_NATIVE_SDK` 提供交叉编译器和 NNRT。选择支持 HiAI 维护采集且能将新目录授权给 hiaiserver 的调试设备。将 `PROFILE_ROOT` 设为本机保存 profiling 的目录。
 
 ```bash
 export CANN_ENGINE_ROOT="$ENV_DIR/upstream/cann_local_lm/engine"
 export OHOS_NATIVE_SDK=/path/to/openharmony/native
-bash "$SKILL_DIR/scripts/check.sh" board-profile "$CASE_DIR" "$SN" /mnt/e/CPro-Profiling/Add
+export PROFILE_ROOT=/path/to/profiling
+bash "$SKILL_DIR/scripts/check.sh" board-profile "$CASE_DIR" "$SN" "$PROFILE_ROOT/Add"
 ```
 
 命令在本次 NNRT compilation 上、Build 前设置 `HMS_HiAIOptions_SetOmOptions(..., HIAI_OM_TYPE_PROFILING, ...)`。执行、释放执行器、回读并比对 4,096 个 FP16 后，回收原始 `.prof`、`*_op.csv` 及设备生成的其他文件。每次新建一个 `run-*/profile/`。主机有可用空间的任意目录都可以用于本地回读。
