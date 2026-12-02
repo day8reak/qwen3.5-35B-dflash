@@ -337,10 +337,13 @@
   "pad_invariant_lengths": [
     1,
     2,
+    3,
     63,
-    65
+    65,
+    127,
+    129
   ],
-  "pad_regression_complete": false,
+  "pad_regression_complete": true,
   "pad_invariant_outputs": 4,
   "native_runner_profile": {
     "prefill_rows": 64,
