@@ -1,0 +1,58 @@
+{
+  "total_npu_outputs": 176,
+  "mean_saved_us_per_projection_across_four_cases": 54.1796875,
+  "cases": [
+    {
+      "case": "true0",
+      "role": "up",
+      "output_elements": 524288,
+      "identical_outputs": 44,
+      "base_us": 3578.4375,
+      "candidate_us": 3425.7421875,
+      "saved_us": 152.6953125,
+      "paired_saved_us": [
+        162.578125,
+        142.8125
+      ]
+    },
+    {
+      "case": "true0",
+      "role": "down",
+      "output_elements": 1048576,
+      "identical_outputs": 44,
+      "base_us": 2673.0859375,
+      "candidate_us": 2705.234375,
+      "saved_us": -32.1484375,
+      "paired_saved_us": [
+        -78.359375,
+        14.0625
+      ]
+    },
+    {
+      "case": "true960",
+      "role": "up",
+      "output_elements": 524288,
+      "identical_outputs": 44,
+      "base_us": 3664.5703125,
+      "candidate_us": 3510.234375,
+      "saved_us": 154.3359375,
+      "paired_saved_us": [
+        189.921875,
+        118.75
+      ]
+    },
+    {
+      "case": "true960",
+      "role": "down",
+      "output_elements": 1048576,
+      "identical_outputs": 44,
+      "base_us": 2742.421875,
+      "candidate_us": 2800.5859375,
+      "saved_us": -58.1640625,
+      "paired_saved_us": [
+        -54.0625,
+        -62.265625
+      ]
+    }
+  ]
+}
