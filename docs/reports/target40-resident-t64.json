@@ -1,0 +1,308 @@
+{
+  "model": "Qwen3.5-35B-A3B",
+  "soc": "KirinX90",
+  "layers": 40,
+  "physical_rows": 64,
+  "routed_top_k": 8,
+  "shared_expert": true,
+  "expert_matmul": "W4A8",
+  "engine": "cann-local-lm tokenizer / ModelExecutor::Forward / Sampler",
+  "prefill_preloaded": true,
+  "profiling": false,
+  "input_tokens": 1024,
+  "emitted_tokens": 200,
+  "round_order": [
+    "control",
+    "conv-router-qk",
+    "lookup",
+    "lookup",
+    "conv-router-qk",
+    "control"
+  ],
+  "decode_sha256": "6accf5ce976237527ec23eda5ec03cb878fcec543190e9311b5cc0d3b04c983a",
+  "control": {
+    "sha256": "0bf44169bc8e0e3456247f895c699643b1d0e2ca7d93aaa97c9fb17cbe0fda10",
+    "rounds": [
+      {
+        "timing": {
+          "ttft_ms": 12646.6783,
+          "switch_ms": 10584.2814,
+          "decode_compute_tok_s": 10.0898,
+          "decode_with_switch_tok_s": 6.5661,
+          "first_to_last_ms": 30314.4889,
+          "prefill_load_ms": 8038.29,
+          "first_to_last_tok_s": 6.564517734620292
+        },
+        "memory": {
+          "before_prefill_load": {
+            "available_kib": 25534464.0,
+            "process_rss_kib": 84516.0,
+            "process_hwm_kib": 84516.0
+          },
+          "prefill_ready": {
+            "available_kib": 6965248.0,
+            "process_rss_kib": 50516.0,
+            "process_hwm_kib": 165708.0
+          },
+          "prefill_done": {
+            "available_kib": 6808576.0,
+            "process_rss_kib": 67288.0,
+            "process_hwm_kib": 165708.0
+          },
+          "decode_ready": {
+            "available_kib": 6933504.0,
+            "process_rss_kib": 49616.0,
+            "process_hwm_kib": 165708.0
+          },
+          "decode_done": {
+            "available_kib": 6896640.0,
+            "process_rss_kib": 50680.0,
+            "process_hwm_kib": 165708.0
+          }
+        },
+        "generated_ids_sha256": "c6991b686ceb3df264d70dc8d7e42ca1fe361f58b0cf70514a5ff335d5827d29"
+      },
+      {
+        "timing": {
+          "ttft_ms": 12697.867,
+          "switch_ms": 13650.4736,
+          "decode_compute_tok_s": 9.8711,
+          "decode_with_switch_tok_s": 5.8858,
+          "first_to_last_ms": 33814.6462,
+          "prefill_load_ms": 9695.03,
+          "first_to_last_tok_s": 5.885023868740048
+        },
+        "memory": {
+          "before_prefill_load": {
+            "available_kib": 25681920.0,
+            "process_rss_kib": 84684.0,
+            "process_hwm_kib": 84684.0
+          },
+          "prefill_ready": {
+            "available_kib": 6992896.0,
+            "process_rss_kib": 50000.0,
+            "process_hwm_kib": 165908.0
+          },
+          "prefill_done": {
+            "available_kib": 6909952.0,
+            "process_rss_kib": 67220.0,
+            "process_hwm_kib": 165908.0
+          },
+          "decode_ready": {
+            "available_kib": 7000064.0,
+            "process_rss_kib": 49324.0,
+            "process_hwm_kib": 165908.0
+          },
+          "decode_done": {
+            "available_kib": 6948864.0,
+            "process_rss_kib": 50472.0,
+            "process_hwm_kib": 165908.0
+          }
+        },
+        "generated_ids_sha256": "c6991b686ceb3df264d70dc8d7e42ca1fe361f58b0cf70514a5ff335d5827d29"
+      }
+    ]
+  },
+  "candidate": {
+    "sha256": "a1698541fa24a1839fba2d6c6f8640836ade293faa5697e477272392db14ff62",
+    "rounds": [
+      {
+        "timing": {
+          "ttft_ms": 11227.8423,
+          "switch_ms": 10627.9934,
+          "decode_compute_tok_s": 10.1106,
+          "decode_with_switch_tok_s": 6.5654,
+          "first_to_last_ms": 30314.9919,
+          "prefill_load_ms": 8199.69,
+          "first_to_last_tok_s": 6.564408813185268
+        },
+        "memory": {
+          "before_prefill_load": {
+            "available_kib": 25762816.0,
+            "process_rss_kib": 84484.0,
+            "process_hwm_kib": 84484.0
+          },
+          "prefill_ready": {
+            "available_kib": 6856704.0,
+            "process_rss_kib": 49856.0,
+            "process_hwm_kib": 165720.0
+          },
+          "prefill_done": {
+            "available_kib": 6791168.0,
+            "process_rss_kib": 66992.0,
+            "process_hwm_kib": 165720.0
+          },
+          "decode_ready": {
+            "available_kib": 6941696.0,
+            "process_rss_kib": 49256.0,
+            "process_hwm_kib": 165720.0
+          },
+          "decode_done": {
+            "available_kib": 6894592.0,
+            "process_rss_kib": 50416.0,
+            "process_hwm_kib": 165720.0
+          }
+        },
+        "generated_ids_sha256": "eaf420dda5e281a0ce35bbc83b5fc24156beca8f62df3856a2c7706399d433df"
+      },
+      {
+        "timing": {
+          "ttft_ms": 11331.3009,
+          "switch_ms": 13683.8303,
+          "decode_compute_tok_s": 9.8169,
+          "decode_with_switch_tok_s": 5.8607,
+          "first_to_last_ms": 33957.9903,
+          "prefill_load_ms": 8303.44,
+          "first_to_last_tok_s": 5.860181896571188
+        },
+        "memory": {
+          "before_prefill_load": {
+            "available_kib": 25783296.0,
+            "process_rss_kib": 84524.0,
+            "process_hwm_kib": 84524.0
+          },
+          "prefill_ready": {
+            "available_kib": 6939648.0,
+            "process_rss_kib": 50152.0,
+            "process_hwm_kib": 165780.0
+          },
+          "prefill_done": {
+            "available_kib": 6694912.0,
+            "process_rss_kib": 67164.0,
+            "process_hwm_kib": 165780.0
+          },
+          "decode_ready": {
+            "available_kib": 6865920.0,
+            "process_rss_kib": 49416.0,
+            "process_hwm_kib": 165780.0
+          },
+          "decode_done": {
+            "available_kib": 6813696.0,
+            "process_rss_kib": 50468.0,
+            "process_hwm_kib": 165780.0
+          }
+        },
+        "generated_ids_sha256": "eaf420dda5e281a0ce35bbc83b5fc24156beca8f62df3856a2c7706399d433df"
+      }
+    ]
+  },
+  "prefill_reduction": 0.10990144297439808,
+  "quality_vs_control_same_history": {
+    "top1_matches": 191,
+    "steps": [
+      {
+        "step": 0,
+        "cos": 0.9796338441454521,
+        "relative_l2": 0.20133589407769387
+      },
+      {
+        "step": 1,
+        "cos": 0.9966712097225064,
+        "relative_l2": 0.08159760551366092
+      },
+      {
+        "step": 2,
+        "cos": 0.9876552809685376,
+        "relative_l2": 0.15717978164143692
+      },
+      {
+        "step": 3,
+        "cos": 0.9869590681035073,
+        "relative_l2": 0.16295583714294257
+      },
+      {
+        "step": 7,
+        "cos": 0.9943821553867251,
+        "relative_l2": 0.10927483772951942
+      },
+      {
+        "step": 15,
+        "cos": 0.9965916599072145,
+        "relative_l2": 0.08291952904607552
+      },
+      {
+        "step": 31,
+        "cos": 0.996715984316444,
+        "relative_l2": 0.08099423060560941
+      },
+      {
+        "step": 63,
+        "cos": 0.9965887913193058,
+        "relative_l2": 0.08258848391944466
+      },
+      {
+        "step": 127,
+        "cos": 0.9956781468233458,
+        "relative_l2": 0.09287224477177261
+      },
+      {
+        "step": 199,
+        "cos": 0.9876412244845133,
+        "relative_l2": 0.15945818860763764
+      }
+    ]
+  },
+  "short_answers": [
+    {
+      "case": "change",
+      "answer": "25 元",
+      "prompt_tokens": 47,
+      "ended": true
+    },
+    {
+      "case": "schedule",
+      "answer": "新会议安排为周五上午十点，地点在二楼会议室。",
+      "prompt_tokens": 63,
+      "ended": true
+    }
+  ],
+  "pad_invariant_lengths": [
+    1,
+    2,
+    3,
+    63,
+    65,
+    127,
+    129
+  ],
+  "pad_invariant_outputs": 4,
+  "first_step_vs_w4_cpu": {
+    "prompt_sha256": "6b896b37918e9851d36397cf775cc6ca64d653618a7957f7049d12b14e13408d",
+    "cpu_logits_sha256": "018420d7164dfc89575e809434c0bf9c225149ba1a2342af651c0109e0ebd78b",
+    "vocab_size": 248320,
+    "cpu_top1": 248068,
+    "full_vocab_finite": true,
+    "metrics": {
+      "control": {
+        "prefill_sha256": "0bf44169bc8e0e3456247f895c699643b1d0e2ca7d93aaa97c9fb17cbe0fda10",
+        "logits_sha256": "95356b7eaa21aa428a40544d56fc19d9998d3a8868881e4797ce00f94f512706",
+        "cosine": 0.978570403347749,
+        "relative_l2": 0.22445337870870302,
+        "top1": 248068,
+        "top1_matches_cpu": true
+      },
+      "conv-router-qk": {
+        "prefill_sha256": "a1698541fa24a1839fba2d6c6f8640836ade293faa5697e477272392db14ff62",
+        "logits_sha256": "c5507caed17fe9cdc1b9dc8cecec4508567d6c8e6282ebfe8130339c84e3f253",
+        "cosine": 0.9916062727789521,
+        "relative_l2": 0.13497701406685883,
+        "top1": 248068,
+        "top1_matches_cpu": true
+      }
+    }
+  },
+  "native_runner_profile": {
+    "Prefill": {
+      "scope": "16 x T64 blocks",
+      "tasks": 39152,
+      "sum_device_us": 10664722,
+      "kernel_rows": 90
+    },
+    "Decode": {
+      "scope": "first T1 at KV length 1024",
+      "tasks": 2037,
+      "sum_device_us": 68985,
+      "kernel_rows": 79
+    }
+  }
+}
