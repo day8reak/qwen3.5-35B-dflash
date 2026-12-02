@@ -1,0 +1,381 @@
+{
+  "model": "Qwen3.5-35B-A3B",
+  "soc": "KirinX90",
+  "layers": 40,
+  "physical_rows": 64,
+  "input_tokens": 1024,
+  "emitted_tokens": 200,
+  "engine": "cann-local-lm",
+  "prefill_preloaded": true,
+  "profiling": false,
+  "paired_order": [
+    "control",
+    "candidate",
+    "candidate",
+    "control"
+  ],
+  "graphs": {
+    "control": "a1698541fa24a1839fba2d6c6f8640836ade293faa5697e477272392db14ff62",
+    "candidate": "a31adaed679febe44178f2e4f91449aefcf09bc5c62dc3a0d08e5ce73f030e30",
+    "decode": "6accf5ce976237527ec23eda5ec03cb878fcec543190e9311b5cc0d3b04c983a"
+  },
+  "prompt_ids_sha256": "6b896b37918e9851d36397cf775cc6ca64d653618a7957f7049d12b14e13408d",
+  "trials": [
+    {
+      "prefill": "control",
+      "generated_sha256": "eaf420dda5e281a0ce35bbc83b5fc24156beca8f62df3856a2c7706399d433df",
+      "timing": {
+        "ttft_ms": 11234.5562,
+        "switch_ms": 13099.7052,
+        "decode_compute_tok_s": 9.5935,
+        "decode_with_switch_tok_s": 5.8801,
+        "first_to_last_ms": 33848.4958,
+        "prefill_load_ms": 9157.26,
+        "first_to_last_tok_s": 5.87913865289104
+      },
+      "memory": {
+        "before_prefill_load": {
+          "available_kib": 25756672.0,
+          "process_rss_kib": 84504.0,
+          "process_hwm_kib": 84504.0
+        },
+        "prefill_ready": {
+          "available_kib": 6943744.0,
+          "process_rss_kib": 50176.0,
+          "process_hwm_kib": 165692.0
+        },
+        "prefill_done": {
+          "available_kib": 6901760.0,
+          "process_rss_kib": 67452.0,
+          "process_hwm_kib": 165692.0
+        },
+        "decode_ready": {
+          "available_kib": 6853632.0,
+          "process_rss_kib": 49692.0,
+          "process_hwm_kib": 165692.0
+        },
+        "decode_done": {
+          "available_kib": 6787072.0,
+          "process_rss_kib": 50708.0,
+          "process_hwm_kib": 165692.0
+        }
+      }
+    },
+    {
+      "prefill": "candidate",
+      "generated_sha256": "9bdaa92d83a8e6a48265b5db9acf303e933c90c123fcef882f044d1c4d325bcf",
+      "timing": {
+        "ttft_ms": 11133.0342,
+        "switch_ms": 13554.0756,
+        "decode_compute_tok_s": 9.3076,
+        "decode_with_switch_tok_s": 5.6964,
+        "first_to_last_ms": 34941.8642,
+        "prefill_load_ms": 9633.38,
+        "first_to_last_tok_s": 5.695174100069909
+      },
+      "memory": {
+        "before_prefill_load": {
+          "available_kib": 25681920.0,
+          "process_rss_kib": 84640.0,
+          "process_hwm_kib": 84644.0
+        },
+        "prefill_ready": {
+          "available_kib": 6973440.0,
+          "process_rss_kib": 50252.0,
+          "process_hwm_kib": 165812.0
+        },
+        "prefill_done": {
+          "available_kib": 6868992.0,
+          "process_rss_kib": 67300.0,
+          "process_hwm_kib": 165812.0
+        },
+        "decode_ready": {
+          "available_kib": 6862848.0,
+          "process_rss_kib": 49592.0,
+          "process_hwm_kib": 165812.0
+        },
+        "decode_done": {
+          "available_kib": 6516736.0,
+          "process_rss_kib": 50616.0,
+          "process_hwm_kib": 165812.0
+        }
+      }
+    },
+    {
+      "prefill": "candidate",
+      "generated_sha256": "9bdaa92d83a8e6a48265b5db9acf303e933c90c123fcef882f044d1c4d325bcf",
+      "timing": {
+        "ttft_ms": 11172.6925,
+        "switch_ms": 13703.2362,
+        "decode_compute_tok_s": 9.5518,
+        "decode_with_switch_tok_s": 5.7619,
+        "first_to_last_ms": 34546.5522,
+        "prefill_load_ms": 9520.69,
+        "first_to_last_tok_s": 5.760343285429219
+      },
+      "memory": {
+        "before_prefill_load": {
+          "available_kib": 25713664.0,
+          "process_rss_kib": 84672.0,
+          "process_hwm_kib": 84676.0
+        },
+        "prefill_ready": {
+          "available_kib": 6979584.0,
+          "process_rss_kib": 50492.0,
+          "process_hwm_kib": 165944.0
+        },
+        "prefill_done": {
+          "available_kib": 6940672.0,
+          "process_rss_kib": 67428.0,
+          "process_hwm_kib": 165944.0
+        },
+        "decode_ready": {
+          "available_kib": 6862848.0,
+          "process_rss_kib": 49548.0,
+          "process_hwm_kib": 165944.0
+        },
+        "decode_done": {
+          "available_kib": 6800384.0,
+          "process_rss_kib": 50604.0,
+          "process_hwm_kib": 165944.0
+        }
+      }
+    },
+    {
+      "prefill": "control",
+      "generated_sha256": "eaf420dda5e281a0ce35bbc83b5fc24156beca8f62df3856a2c7706399d433df",
+      "timing": {
+        "ttft_ms": 11429.157,
+        "switch_ms": 15049.5123,
+        "decode_compute_tok_s": 9.484,
+        "decode_with_switch_tok_s": 5.5228,
+        "first_to_last_ms": 36039.3484,
+        "prefill_load_ms": 9652.49,
+        "first_to_last_tok_s": 5.521742451925129
+      },
+      "memory": {
+        "before_prefill_load": {
+          "available_kib": 25760768.0,
+          "process_rss_kib": 84648.0,
+          "process_hwm_kib": 84652.0
+        },
+        "prefill_ready": {
+          "available_kib": 6988800.0,
+          "process_rss_kib": 50112.0,
+          "process_hwm_kib": 165836.0
+        },
+        "prefill_done": {
+          "available_kib": 6812672.0,
+          "process_rss_kib": 66568.0,
+          "process_hwm_kib": 165836.0
+        },
+        "decode_ready": {
+          "available_kib": 6871040.0,
+          "process_rss_kib": 49460.0,
+          "process_hwm_kib": 165836.0
+        },
+        "decode_done": {
+          "available_kib": 6829056.0,
+          "process_rss_kib": 50620.0,
+          "process_hwm_kib": 165836.0
+        }
+      }
+    }
+  ],
+  "timing_mean": {
+    "ttft_ms": {
+      "control": 11331.8566,
+      "candidate": 11152.86335
+    },
+    "switch_ms": {
+      "control": 14074.60875,
+      "candidate": 13628.6559
+    },
+    "decode_compute_tok_s": {
+      "control": 9.53875,
+      "candidate": 9.4297
+    },
+    "decode_with_switch_tok_s": {
+      "control": 5.7014499999999995,
+      "candidate": 5.72915
+    },
+    "first_to_last_ms": {
+      "control": 34943.922099999996,
+      "candidate": 34744.2082
+    },
+    "prefill_load_ms": {
+      "control": 9404.875,
+      "candidate": 9577.035
+    },
+    "first_to_last_tok_s": {
+      "control": 5.700440552408084,
+      "candidate": 5.727758692749564
+    }
+  },
+  "warm_ttft_paired_differences_ms": [
+    -101.52200000000084,
+    -256.46450000000004
+  ],
+  "memory": {
+    "control": {
+      "system_available_after_prefill_gib": [
+        6.58203125,
+        6.4970703125
+      ],
+      "sampled_system_available_drop_gib": [
+        18.0908203125,
+        18.0703125
+      ],
+      "process_peak_mib": [
+        161.80859375,
+        161.94921875
+      ]
+    },
+    "candidate": {
+      "system_available_after_prefill_gib": [
+        6.55078125,
+        6.619140625
+      ],
+      "sampled_system_available_drop_gib": [
+        18.27734375,
+        18.037109375
+      ],
+      "process_peak_mib": [
+        161.92578125,
+        162.0546875
+      ]
+    }
+  },
+  "teacher_forced": {
+    "history_sha256": "c6991b686ceb3df264d70dc8d7e42ca1fe361f58b0cf70514a5ff335d5827d29",
+    "control_omc": "a1698541fa24a1839fba2d6c6f8640836ade293faa5697e477272392db14ff62",
+    "candidate_omc": "a31adaed679febe44178f2e4f91449aefcf09bc5c62dc3a0d08e5ce73f030e30",
+    "relative_to": "conv-router-qk under R2 fixed reference history",
+    "top1_matches": 192,
+    "changed_steps": [
+      24,
+      34,
+      40,
+      56,
+      68,
+      146,
+      155,
+      165
+    ],
+    "logits": [
+      {
+        "step": 0,
+        "cosine": 0.9826897793929363,
+        "relative_l2": 0.18972848153979596
+      },
+      {
+        "step": 1,
+        "cosine": 0.995609374655552,
+        "relative_l2": 0.10053795530248066
+      },
+      {
+        "step": 2,
+        "cosine": 0.9888433628787956,
+        "relative_l2": 0.14964192456169192
+      },
+      {
+        "step": 3,
+        "cosine": 0.9838507881794198,
+        "relative_l2": 0.1806409821527836
+      },
+      {
+        "step": 7,
+        "cosine": 0.9966171118344391,
+        "relative_l2": 0.0852077820125862
+      },
+      {
+        "step": 15,
+        "cosine": 0.9959536329862968,
+        "relative_l2": 0.09146056020770282
+      },
+      {
+        "step": 31,
+        "cosine": 0.9964879889144908,
+        "relative_l2": 0.08817306784477744
+      },
+      {
+        "step": 63,
+        "cosine": 0.997205315370971,
+        "relative_l2": 0.07625465823306711
+      },
+      {
+        "step": 127,
+        "cosine": 0.9946420665715144,
+        "relative_l2": 0.1040657093933088
+      },
+      {
+        "step": 199,
+        "cosine": 0.9850247006260747,
+        "relative_l2": 0.17516595221601874
+      }
+    ]
+  },
+  "first_step_vs_w4_cpu": {
+    "vocab_size": 248320,
+    "cpu_logits_sha256": "018420d7164dfc89575e809434c0bf9c225149ba1a2342af651c0109e0ebd78b",
+    "cpu_top1": 248068,
+    "graphs": {
+      "conv-router-qk": {
+        "metrics": {
+          "prefill_sha256": "a1698541fa24a1839fba2d6c6f8640836ade293faa5697e477272392db14ff62",
+          "first_logits_sha256": "c5507caed17fe9cdc1b9dc8cecec4508567d6c8e6282ebfe8130339c84e3f253",
+          "cosine": 0.9916062727789521,
+          "relative_l2": 0.13497701406685883,
+          "top1": 248068
+        },
+        "trials": [
+          "0-control",
+          "3-control"
+        ]
+      },
+      "conv-router-qk-attention": {
+        "metrics": {
+          "prefill_sha256": "a31adaed679febe44178f2e4f91449aefcf09bc5c62dc3a0d08e5ce73f030e30",
+          "first_logits_sha256": "ff3148d40b2bfa820b6b828563c400ca62a2d3b0b650972282c7add574280d1e",
+          "cosine": 0.986334548094813,
+          "relative_l2": 0.16552936752582506,
+          "top1": 248068
+        },
+        "trials": [
+          "1-candidate",
+          "2-candidate"
+        ]
+      }
+    }
+  },
+  "short_answers": [
+    {
+      "case": "change",
+      "question": "商店里一本书 18 元，一支笔 7 元。我各买一件，付了 50 元。只回答应该找回多少钱。",
+      "control": "25 元",
+      "candidate": "25 元",
+      "prompt_tokens": 47,
+      "ended": true,
+      "same_ids": true
+    },
+    {
+      "case": "schedule",
+      "question": "请从这条通知中提取信息。原定周三下午三点在三楼举行的测试评审会取消，新安排为周五上午十点，地点改在二楼会议室。小王仍负责整理材料，小李负责通知参会人员。请用一句话给出新的会议时间和地点。",
+      "control": "新会议安排为周五上午十点，地点在二楼会议室。",
+      "candidate": "新会议安排为周五上午十点，地点改在二楼会议室。",
+      "prompt_tokens": 63,
+      "ended": true,
+      "same_ids": false
+    }
+  ],
+  "pad_invariant_lengths": [
+    1,
+    2,
+    3,
+    63,
+    65,
+    127,
+    129
+  ],
+  "pad_invariant_outputs": 4
+}
