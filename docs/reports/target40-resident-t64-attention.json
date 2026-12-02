@@ -377,5 +377,23 @@
     127,
     129
   ],
-  "pad_invariant_outputs": 4
+  "pad_invariant_outputs": 4,
+  "native_runner_profile": {
+    "prefill_rows": 64,
+    "prefill_forwards": 16,
+    "decode_forwards": 1,
+    "decode_position": 1024,
+    "prefill_events": 39152,
+    "prefill_device_ms": 10460.466,
+    "decode_events": 2037,
+    "decode_device_ms": 68.338,
+    "sha256": {
+      "prefill": "a31adaed679febe44178f2e4f91449aefcf09bc5c62dc3a0d08e5ce73f030e30",
+      "decode": "6accf5ce976237527ec23eda5ec03cb878fcec543190e9311b5cc0d3b04c983a"
+    },
+    "attention_us": {
+      "control": 1831170,
+      "candidate": 1606497
+    }
+  }
 }
