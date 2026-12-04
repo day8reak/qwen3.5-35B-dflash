@@ -1,0 +1,26 @@
+{
+  "op_type": "Qwen35FullAttentionWindowCore",
+  "op_list": [
+    {
+      "bin_filename": "Qwen35FullAttentionWindowCore_w255",
+      "inputs": [
+        {"name": "query", "index": 0, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "key", "index": 1, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "value", "index": 2, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "gate", "index": 3, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "q_norm_weight", "index": 4, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "k_norm_weight", "index": 5, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "cos", "index": 6, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "sin", "index": 7, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "attention_mask", "index": 8, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "past_key", "index": 9, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "past_value", "index": 10, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]}
+      ],
+      "outputs": [
+        {"name": "gated_context", "index": 0, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "present_key", "index": 1, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "present_value", "index": 2, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]}
+      ]
+    }
+  ]
+}

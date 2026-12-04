@@ -124,6 +124,11 @@ class IncrementalDraft(nn.Module):
     def apply_rope(x, cosine, sine):
         return x * cosine.unsqueeze(1) + _rotate_half(x) * sine.unsqueeze(1)
 
+    @staticmethod
+    def gate_activation(gate_up):
+        gate, up = gate_up.chunk(2, dim=-1)
+        return F.silu(gate) * up
+
     def project_features(self, features):
         c, rows = self.config, self.context_rows
         channels = self.draft.fc.in_features // 16
@@ -155,7 +160,8 @@ class IncrementalDraft(nn.Module):
 
     def forward(self, target_features, start_position, valid_rows, anchor, proposal_count,
                 past_k_0, past_v_0, past_k_1, past_v_1, past_k_2, past_v_2,
-                past_k_3, past_v_3, past_k_4, past_v_4, past_k_5, past_v_5):
+                past_k_3, past_v_3, past_k_4, past_v_4, past_k_5, past_v_5,
+                position_cos=None, position_sin=None):
         c, rows, b = self.config, self.context_rows, self.k + 1
         end = start_position + valid_rows
         context_positions = start_position + self.context_offsets
@@ -192,9 +198,15 @@ class IncrementalDraft(nn.Module):
             ids = torch.cat((anchor.reshape(1, 1), self.mask_tokens), dim=1)
             hidden = self.embedding(ids.int()) * c.input_embedding_scale
         context = self.norm(self.project_features(target_features), self.draft.hidden_norm)
-        if self.packed:
-            context_rope = self.control_rope(context_positions, context.dtype)
-            block_rope = self.control_rope(block_positions, hidden.dtype)
+        if position_cos is None and position_sin is None:
+            if self.packed:
+                context_rope = self.control_rope(context_positions, context.dtype)
+                block_rope = self.control_rope(block_positions, hidden.dtype)
+        else:
+            if not self.packed or position_cos is None or position_sin is None:
+                raise ValueError("Packed Draft requires both absolute RoPE coefficient tensors")
+            context_rope = (position_cos[:, :rows], position_sin[:, :rows])
+            block_rope = (position_cos[:, rows:], position_sin[:, rows:])
         if self.shared_masks:
             # Layer visibility depends only on controls and the attention
             # type. Preserve causal/window rules and the inactive-query
@@ -261,8 +273,7 @@ class IncrementalDraft(nn.Module):
             hidden = (hidden.float() + attn.o_proj(mixed).float()).half()
             mlp_input = self.norm(hidden, layer.post_attention_layernorm)
             if self.packed:
-                gate, up = layer.mlp.gate_up_proj(mlp_input).chunk(2, dim=-1)
-                mlp = layer.mlp.down_proj(F.silu(gate) * up)
+                mlp = layer.mlp.down_proj(self.gate_activation(layer.mlp.gate_up_proj(mlp_input)))
             else:
                 mlp = layer.mlp(mlp_input)
             hidden = (hidden.float() + mlp.float()).half()
@@ -307,7 +318,8 @@ class IncrementalDraft(nn.Module):
 
 
 def load_prepared(prepared, *, context_rows=16, cache_capacity=192, max_draft_tokens=15,
-                  rms=reference_rms, attention_kernel=None, optimization='baseline', top1_kernel=None):
+                  rms=reference_rms, attention_kernel=None, optimization='baseline', top1_kernel=None,
+                  model_type=IncrementalDraft):
     """Map existing standalone FP16 files; do not load the Target decoder."""
     import json
     root = Path(prepared).resolve(strict=True)
@@ -335,7 +347,7 @@ def load_prepared(prepared, *, context_rows=16, cache_capacity=192, max_draft_to
         tensor = torch.from_file(str(path), shared=False, size=math.prod(shape), dtype=torch.float16).reshape(shape)
         parent, _, attribute = name.rpartition('.')
         setattr(owner.get_submodule(parent) if parent else owner, attribute, nn.Parameter(tensor, requires_grad=False))
-    return IncrementalDraft(draft, embedding, head, context_rows=context_rows,
+    return model_type(draft, embedding, head, context_rows=context_rows,
                             cache_capacity=cache_capacity, max_draft_tokens=max_draft_tokens,
                             rms=rms, attention_kernel=attention_kernel, optimization=optimization,
                             top1_kernel=top1_kernel).eval()

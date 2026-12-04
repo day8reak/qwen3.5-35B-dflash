@@ -1,0 +1,25 @@
+{
+  "op_type": "Qwen35DFlashQkvPrepare",
+  "op_list": [
+    {
+      "bin_filename": "Qwen35DFlashQkvPrepare_static_t16_p128",
+      "inputs": [
+        {"name": "query_flat", "index": 0, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "key_flat", "index": 1, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "value_flat", "index": 2, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "q_norm_weight_delta", "index": 3, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "k_norm_weight_delta", "index": 4, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "rotary_cos", "index": 5, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "rotary_sin", "index": 6, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]}
+      ],
+      "outputs": [
+        {"name": "query_rope", "index": 0, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "key_context128_noise16", "index": 1, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "value_context128_noise16", "index": 2, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "key_committable_context128", "index": 3, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]},
+        {"name": "value_committable_context128", "index": 4, "dtype": "float16", "format": "ND", "paramType": "required", "shape": [-2]}
+      ],
+      "attrs": []
+    }
+  ]
+}

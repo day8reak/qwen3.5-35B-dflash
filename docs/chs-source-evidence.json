@@ -1,0 +1,123 @@
+{
+  "cpro_base_commit": "cab4f0ec5b9634ec3f73300057134b30be9316f0",
+  "chs_pc_35b_device_measurement": null,
+  "9030_phone_profile": {
+    "toolchain": "NEXT DDK 6.0.1.0",
+    "date": "2026-06-17",
+    "method": "one general core; slope over workloads",
+    "source_summary_sha256": "fce753cdaa406a2b7141c509168df7cac277b00ee34de930fa85b9f2a0766b5a"
+  },
+  "9030_donor_inputs": {
+    "4b_attention_validation_sha256": "748fa23ab459e236a388dcd73f17e1850e36efb0d92d07fe232e2414409a0450",
+    "0.8b_locked_full_vocab_result_sha256": "e911ee72700ab220c3dfb18f499c368991a965614500dff4377d22596e0099cb",
+    "4b_long_k_inventory_sha256": "803e81891af1f41cfa767deb54fd0e23bbde3f00a93f3ea440bfab045145c147",
+    "0.8b_import_parent": "https://github.com/GbuzhidaoR/HMOS-Device-AI/tree/8b7893ec1b430c311e0f3017dc5efc513aab455e",
+    "language_source": "maintained Kirin9030 model adapters plus local changes, including M16",
+    "4b_attention_baseline": {
+      "prior_context": 128,
+      "rows": 16,
+      "causal_runs": 10,
+      "bidirectional_runs": 10,
+      "scope": "correctness baseline; later Cube path is a separate candidate"
+    },
+    "0.8b_draft": {
+      "locked_fixture_runsync_ms": 885.988,
+      "proposal_ids_equal": 15,
+      "scope": "full vocabulary phone Draft fixture"
+    },
+    "4b_feature_projection": {
+      "m": 16,
+      "k": 20480,
+      "n": 2560,
+      "warm_sync_median_ms": 37.48
+    }
+  },
+  "cpro_draft": {
+    "omc_sha256": "fcf1a567b8e6a46879215fc4d987e59787134065263c3d48cccbb176d6f961fb",
+    "air_sha256": "e5a5a795ba0db950fb4a4c88432037c0c313bf00a52d4ec5f405c293fe2216dc",
+    "embedded_bytes": 1792992298,
+    "exported_ir_sha256": "0a32a081ac37356eec91a7123f5eb5cda653cd66766098f127e434ec275efe03",
+    "task_counts": {
+      "RmsNorm": 26,
+      "Mul": 25,
+      "CustomMatmul": 13,
+      "DraftSplitGemm": 13,
+      "DraftKvRowGemm": 6,
+      "GatherV2": 386,
+      "Transpose": 72,
+      "StridedSlice": 37,
+      "ConcatD": 17,
+      "Add": 24,
+      "DraftCacheSplice": 12,
+      "MatMulV3": 96,
+      "DraftWindowSoftmax": 6,
+      "SwiGlu": 6,
+      "StableArgMax": 1
+    },
+    "samples": [
+      {
+        "absolute_position": 1217,
+        "whole_ms": 40.790782,
+        "nnrt_runsync_ms": 36.323,
+        "cache_rows_before": 192,
+        "new_feature_rows": 1
+      },
+      {
+        "absolute_position": 1218,
+        "whole_ms": 40.329375,
+        "nnrt_runsync_ms": 36.462,
+        "cache_rows_before": 192,
+        "new_feature_rows": 1
+      },
+      {
+        "absolute_position": 1219,
+        "whole_ms": 37.835156,
+        "nnrt_runsync_ms": 34.853,
+        "cache_rows_before": 192,
+        "new_feature_rows": 1
+      },
+      {
+        "absolute_position": 1220,
+        "whole_ms": 39.419062,
+        "nnrt_runsync_ms": 35.306,
+        "cache_rows_before": 192,
+        "new_feature_rows": 1
+      },
+      {
+        "absolute_position": 1221,
+        "whole_ms": 39.595782,
+        "nnrt_runsync_ms": 35.282,
+        "cache_rows_before": 192,
+        "new_feature_rows": 1
+      },
+      {
+        "absolute_position": 1222,
+        "whole_ms": 40.010625,
+        "nnrt_runsync_ms": 35.42,
+        "cache_rows_before": 192,
+        "new_feature_rows": 1
+      },
+      {
+        "absolute_position": 1223,
+        "whole_ms": 39.845937,
+        "nnrt_runsync_ms": 35.49,
+        "cache_rows_before": 192,
+        "new_feature_rows": 1
+      }
+    ],
+    "model_weight_projection_bytes": 1788870656,
+    "warm_projected_ms": 24.61875,
+    "selected_source_sha256": {
+      "model/qwen35_moe_dflash/draft/incremental/channel_layout.py": "6a064ee9a668133ee76fe6dfd20436d707dd3a0b17daca79c02b39c0a10fc1aa",
+      "model/qwen35_moe_dflash/draft/incremental/mobile_window.py": "66e9b529b2f33feb1315c154782c9c83d08b7ba2c0b147a5bdc766e87a567d22",
+      "model/qwen35_moe_dflash/draft/incremental/kv_projection_x90.py": "68c4774ab0b2bad17d7a7254b7c0ae67af12ee237c61f5f5fad500706d8744dc",
+      "targets/cpro/draft-public/export_packed.py": "94536b9f46f3a4ab31b4b1d015d4bc7c9df4a88fd667bcf0319d46464c9e3db2"
+    }
+  },
+  "cpro_decode": {
+    "omc_sha256": "6accf5ce976237527ec23eda5ec03cb878fcec543190e9311b5cc0d3b04c983a",
+    "ready_calls": 199,
+    "unprofiled_ready_mean_ms": 82.1297487437186,
+    "profiled_weight_group_ms": 46.238
+  }
+}

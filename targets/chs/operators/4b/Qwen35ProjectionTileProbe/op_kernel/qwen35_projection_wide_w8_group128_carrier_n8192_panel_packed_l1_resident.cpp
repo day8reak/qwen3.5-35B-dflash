@@ -1,0 +1,4 @@
+#define QWEN35_WIDE_W8_N8192_KERNEL \
+    qwen35_projection_wide_w8_group128_carrier_n8192_panel_packed_l1_resident
+#define QWEN35_WIDE_W8_N8192_PANEL_PACKED 1
+#include "qwen35_projection_wide_w8_group128_carrier_n8192_l1_resident_impl.h"

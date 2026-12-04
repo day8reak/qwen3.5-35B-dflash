@@ -1,0 +1,4 @@
+interface:
+  display_name: "Speculative Decoding on Kirin 9030"
+  short_description: "MTP, DFlash, and DFlash2 deployment playbook"
+  default_prompt: "Use $speculative-decoding-kirin9030 to implement or diagnose an MTP, DFlash, or DFlash2 speculative-decoding path."

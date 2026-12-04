@@ -1,4 +1,12 @@
-# X90 公开环境
+# CHS PC 与 CPro 的模型工作约定
+
+本分支的目标平台为 32 GB Kirin 9030 PC。先读 [CHS 环境](targets/chs/README.md) 和 [按任务选择 skill](docs/chs-skills.md)。设备、工具链和运行根由本地配置指定。
+
+上板的 35B 六层 Draft 从 PyTorch 直接导出并编译到 AIR / OMC。布局、RoPE、缓存和算子替换在 PyTorch、converter 或 kernel 源码中表达。编译消费同一次导出的 IR 与权重，中间不以脚本修改 AIR。保留参考路径，与普通 CHS Target 同初态核查候选 ID、有效前缀和 80 份状态。来自 16 GB 手机、X90 CPro 的实测及 32 GB PC 的估算分别记录。
+
+以下原始 CPro 约定仅用于复现对应平台。
+
+## X90 公开环境
 
 环境、参考权重、编译产物和 HDC 回读放在仓库外。公开安装、编译和单算子上板验证见 [.skills/setup-x90-environment/SKILL.md](.skills/setup-x90-environment/SKILL.md)。
 

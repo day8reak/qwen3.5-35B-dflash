@@ -1,0 +1,4 @@
+#define QWEN35_SCALE_ACCUMULATE_KERNEL_ENTRY \
+    qwen35_w8_a16_scale_accumulate_output_only_n8192_panel128
+#define QWEN35_SCALE_ACCUMULATE_PANEL 128U
+#include "qwen35_w8_a16_scale_accumulate_output_only_n8192_impl.h"

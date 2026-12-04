@@ -1,0 +1,4 @@
+#define QWEN35_WIDE_W8_N2560_KERNEL \
+    qwen35_projection_wide_w8_group128_carrier_n2560_panel_packed_l1_resident
+#define QWEN35_WIDE_W8_N2560_PANEL_PACKED 1
+#include "qwen35_projection_wide_w8_group128_carrier_n2560_l1_resident_impl.h"

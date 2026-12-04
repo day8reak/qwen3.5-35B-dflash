@@ -1,0 +1,3 @@
+#define QWEN35_EFF_FP16_KERNEL_ENTRY qwen35_eff_w4_route_probe
+#define QWEN35_EFF_FP16_OUTPUT_ND 1
+#include "qwen35_eff_w4_route_fp16_probe_impl.h"
