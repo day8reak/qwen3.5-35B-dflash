@@ -1,0 +1,35 @@
+{
+  "package": "x90lmhead",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90lmhead",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "e2c3b1c825b0c81cec2d8a8e26483b2f6a948d78279fd1e1038034e17242aeb5"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "ed91650c6700d228e54b145508c57fc33856adaf4c1eecac4ed755c0dec45abc"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "4f3ae2d5bff43994fdf1aa58bf466e314ce438611f9cf4d81cf62777424511bd"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90lmhead_impl/dynamic/x90_exact_lm_head.cpp",
+      "sha256": "3ccee1d4350433b1c650532f25f808a3b806cb9c35300bbe7d65720e7988fa1e"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90lmhead_impl/dynamic/x90_exact_lm_head.py",
+      "sha256": "0df92819620e226611b963097dd6e8ee25cda577e56ba97566e738ae93499697"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_exact_lm_head.h",
+      "sha256": "6a71c7a28c8b27591b7e02e71c399e1f58ac7bbd71a0ae146a41bbf5b9a4dd85"
+    }
+  ]
+}

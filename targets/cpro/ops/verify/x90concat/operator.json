@@ -1,0 +1,35 @@
+{
+  "package": "x90concat",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90concat",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "e2a9bb82149bf1569b593af660effd4f2c7a6d6bc17b5fc5ab13748d11cd1bd5"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "80eb38e08378051384565faa28e2f5d148cf6c6c102b2407f6e4e6a18fc7337a"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "0a0f417493b2c8077f9da32d3d3ccd491355c4a4f6a904ba03c0ff8182f6db9d"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90concat_impl/dynamic/x90_concat_pair.cpp",
+      "sha256": "38ac6f7e3ae33915624787fda0ccb49e90db30c2722c7dfdb9a93c39b0eaa382"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90concat_impl/dynamic/x90_concat_pair.py",
+      "sha256": "1a2c86fccb208bef8cda72acc54468985d93584b9cee0024017cdb644ac965bf"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_concat_pair.h",
+      "sha256": "ac7cf7fa8fb9426a3f56be7c4cdf3071f65ca7e4949eecf983959ea491677955"
+    }
+  ]
+}

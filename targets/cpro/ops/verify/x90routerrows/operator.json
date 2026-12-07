@@ -1,0 +1,35 @@
+{
+  "package": "x90routerrows",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90routerrows",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "1dd8a13cdb5b277c304bf3c0b328b78033a3354343c3c13b0920698a1b1ab92a"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "ac639493675ea593ef52ebd0c4f4d9387f2394cfb72b440d36df86863f59a63f"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "bed6ec0e3be12b6cc5254163613a4f937af5d50e56fbb69ad00a9e33d31572fc"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90routerrows_impl/dynamic/x90_router_normalize_rows.py",
+      "sha256": "95e7ee12aa0274084cceec3d758be60ef561dd6c43ea9d1bb364b0790567f749"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90routerrows_impl/dynamic/x90_router_normalize_rows.cpp",
+      "sha256": "9ffe91721601bc1596aa623c450baaa5409e5b6075d77850ce47502171b26528"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_router_normalize_rows.h",
+      "sha256": "29780bc14e02190e894d5f1a7807536d5a2c817e2db46d873f7cc5902f937b9e"
+    }
+  ]
+}

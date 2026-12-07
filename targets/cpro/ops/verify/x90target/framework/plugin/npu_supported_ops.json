@@ -1,0 +1,58 @@
+{
+  "AdnFusedInferAttention": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "Bitcast": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "CacheUpdate": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "ChunkGatedDeltaRule": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "DynamicQuant": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "GroupedMatmulV555": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "MoeFinalizeRoutingV2": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "MoeGatingTopKSoftmax": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "MoeInitRoutingV3": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "QuantBatchMatmulV4444": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "ReduceSumCpro": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "RmsnormPatch": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "SiluPatch": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "SoftplusPatch": {
+    "isGray": false,
+    "isHeavy": false
+  }
+}

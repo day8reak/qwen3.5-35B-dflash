@@ -1,0 +1,14 @@
+{
+  "X90GdrDecayFp32": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "X90QLinearSmallFp32Token": {
+    "isGray": false,
+    "isHeavy": false
+  },
+  "X90SharedGateDot": {
+    "isGray": false,
+    "isHeavy": false
+  }
+}

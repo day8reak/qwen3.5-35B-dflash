@@ -1,0 +1,47 @@
+{
+  "package": "verifyranks",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifyforty-fs/two-pass-gdr16-exact-predict-four-row-replay/overlay/verifyranks",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "2f4f64a6f7062577372f615598f14d3b786253006c2ab5eb3e226dc5e302d00a"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "1ea22867763f0e84423cd633bdc9202425b34119386ca6d51fe6c4758f25ed41"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "81b379f6a900c169945a1777e4ad2d32d125cc6e877126f4d42da7c34bffb9aa"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/verifyranks_impl/dynamic/x90_chunk16_predict_ranks.cpp",
+      "sha256": "52e4e818b557745d20b0caa62f63e12a192abf92a581c479efa2dcc2e88c4ba4"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/verifyranks_impl/dynamic/x90_chunk16_replay_ranks.cpp",
+      "sha256": "3d2dc6393dc7aecfd4817cf5d5335fabee1485d7bb6bee2bef887a5a2624f15a"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/verifyranks_impl/dynamic/x90_chunk16_predict_ranks.py",
+      "sha256": "f0939fda1f951ccd31823d691134b59bc55241b63258b061246e77fd8a844f05"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/verifyranks_impl/dynamic/x90_chunk16_replay_ranks.py",
+      "sha256": "22179459b6a877641f4b91162250f13f0eb68bdc7258188275f9254fa158d74e"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_chunk16_predict_ranks.h",
+      "sha256": "5b0e060cd636f85d6b823f583c70379f368201758b498fa63966f1c557fda86b"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_chunk16_replay_ranks.h",
+      "sha256": "f52b21978fd55c33d923731e356a044a6863de07770fd08833fd51a421ee9aee"
+    }
+  ]
+}

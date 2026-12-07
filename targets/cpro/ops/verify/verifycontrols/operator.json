@@ -1,0 +1,47 @@
+{
+  "package": "verifycontrols",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifyweights-fs/chunk-verify16/control-native/overlay/verifycontrols",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "79d1313afdd62dfff7fd4b3773e922513293122cbf7325da5ac7cf106c746820"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "d06ae18d585a4970deb2e7e2940968c02224aefd1fd610886341120ccfebf194"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "d4babe64a8990b707a071692e99e945e3c6c0faf55f8233a208c60ef981d55c9"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/verifycontrols_impl/dynamic/x90_verify_accept16.cpp",
+      "sha256": "250e964a619277ee0e8b01882b608ad2a9cb7812f98244b6a66087dd31a3085c"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/verifycontrols_impl/dynamic/x90_verify_route16.cpp",
+      "sha256": "2a53364698397a584f9aae7a651182b666564df99e6eb27d72202000813ee784"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/verifycontrols_impl/dynamic/x90_verify_accept16.py",
+      "sha256": "cdc7f0108fd40c986e4f5b0ab9c59d61f31b6460d264b588e313b93f87ca66d6"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/verifycontrols_impl/dynamic/x90_verify_route16.py",
+      "sha256": "b15a2c299e6ed081b470bee3e1b4261ef93b2828930f608ce1ca6c507b44981e"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_verify_accept16.h",
+      "sha256": "43282b9dab7e7d106302baf3cda76d0c7074e6ed24d97c2f8977a6aaa17c4c9d"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_verify_route16.h",
+      "sha256": "9513ee58da34a9f1c748bdb55b5b109a02e8f257869d492df32dab0e0350828c"
+    }
+  ]
+}

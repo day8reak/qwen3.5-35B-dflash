@@ -1,0 +1,35 @@
+{
+  "package": "x90floatgdr",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90floatgdr",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "859b002db2aaa2dcdd7098fd999519d0543cd2a6759e61d28f55c71d501c46fa"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "cb7a43a162d9ef3a8c50fb3a72ea795a0913545327280a6514ef38146c51cf76"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "91354df209adbba57ad4219dfe56241e5d8da064dc4e77a533ca287343e84e88"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90floatgdr_impl/dynamic/x90_float_gate_gdr.cpp",
+      "sha256": "7524736702d84887d5c77d91e5b483fdb3cd8ebedf9557ff1ba594094c30a572"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90floatgdr_impl/dynamic/x90_float_gate_gdr.py",
+      "sha256": "98b2e18926ede09363a32975964874dee3d3bbcd6b720b484f51a1052ad3a78c"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_float_gate_gdr.h",
+      "sha256": "f33fdb7a66902a7396eea03f5abe87ad59ec7ede790ffd6527d0c7dff744525d"
+    }
+  ]
+}

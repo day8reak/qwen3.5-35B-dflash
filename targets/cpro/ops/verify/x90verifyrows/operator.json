@@ -1,0 +1,59 @@
+{
+  "package": "x90verifyrows",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifyweights-fs/chunk-verify16/native-row-operators/overlay/x90verifyrows",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "4883222383117929711e1269efc04588cf342f380dfd751594c325524e903e19"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "f1272c351e4cd81efd078848ac30105ca2729032b8914922c166343ab9ad80a2"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "63053fe9983a8d804d1c8dbb1516578eacddcf2b6fa418de88f48207b2fe3260"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90verifyrows_impl/dynamic/x90_gdr_decay_fp32.cpp",
+      "sha256": "2667e93107d90126f14fd302e6a970c279a6d622df2d0da09752134f94e6982d"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90verifyrows_impl/dynamic/x90_q_linear_small_fp32_token.cpp",
+      "sha256": "d648cc216f63d335d99594eef02c2784843d8a7e92720e3d56b2f3481d5e21c8"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90verifyrows_impl/dynamic/x90_shared_gate_dot.cpp",
+      "sha256": "a7fb497f8dec95092655e6abaf8cd44c3f02fab2ccf0175a9f4056537710bfd4"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90verifyrows_impl/dynamic/x90_gdr_decay_fp32.py",
+      "sha256": "5567df44903b05c7f191876294439366eae2618dca344a4d86ea0688e0e763c1"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90verifyrows_impl/dynamic/x90_q_linear_small_fp32_token.py",
+      "sha256": "170e64ea97f164a0aeb2706815bbcd3d82c4003172c46dc366f5496b5a6fb1a1"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90verifyrows_impl/dynamic/x90_shared_gate_dot.py",
+      "sha256": "7a3f96e07d333f48bd90e8977d7ca28bec0915993767f1c8c690867f65fad3ff"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_gdr_decay_fp32.h",
+      "sha256": "4e7520ecb7c36a3c49199060c625994211e9a5e300d3c60867bcc88e6744fd75"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_q_linear_small_fp32_token.h",
+      "sha256": "08de59033c101a37e3037ff59dbde582c0ad55fe2a1eb4d122b44010433fa228"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_shared_gate_dot.h",
+      "sha256": "f8ee2168b2ebf5ba3e20ec19deefa824e29a376ef7a349f07994db06f724e59e"
+    }
+  ]
+}

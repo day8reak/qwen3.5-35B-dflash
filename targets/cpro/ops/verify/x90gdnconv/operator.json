@@ -1,0 +1,35 @@
+{
+  "package": "x90gdnconv",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90gdnconv",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "7d4d4d06cbb3f13e18016a501414d6bb024dab943bccf607ce4efedefe318ad2"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "3bac2851677c2cde359c39cb7fddbaf9296cb270f50e7319ebe5bcc4572000ac"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "7689180c1f0810fd952ccd89ffe9927cf808b12e8a027514b99335bbdfe90aa7"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90gdnconv_impl/dynamic/target_gdn_conv4.py",
+      "sha256": "eb10ce146ca2cdacccec81a166698ab6a9c89a5a74637a40050f8b89108e77d6"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90gdnconv_impl/dynamic/target_gdn_conv4.cpp",
+      "sha256": "4181b53f1c7d3844fa0c7265bffc8bbc87f0cb88e47eddcd5a35f6ec84195564"
+    },
+    {
+      "path": "op_api/include/aclnn_target_gdn_conv4.h",
+      "sha256": "9e5e1bd0d1ee8ed60510bca1393c45cfb022448ba1adcce8f46de55ceea5c542"
+    }
+  ]
+}

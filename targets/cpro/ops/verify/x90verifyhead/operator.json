@@ -1,0 +1,35 @@
+{
+  "package": "x90verifyhead",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifyforty-fs/head-register-dequant16/overlay/x90verifyhead",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "da428c2db4e61d08b1c44f601a533165c1dc52976c21c78c58cb339b2815c7fb"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "7db4841e69e94b97d0fca35856b0c68719fa4ecc6cb3d267539582aaeb40925f"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "cabdc6bbd4f38b4313abe032fbf65121ffbee4c3b2f7f0f56b05063ec8c05635"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90verifyhead_impl/dynamic/x90_verify_lm_head.cpp",
+      "sha256": "66f8cd29463244c9f20a64390b39c7d9ef75f6e887dfda77708c11498a3621fe"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90verifyhead_impl/dynamic/x90_verify_lm_head.py",
+      "sha256": "baf1f434df90ce99ec0fc1576a037a711fde8c0b13b1f87c9dd91ae4464b46e5"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_verify_lm_head.h",
+      "sha256": "7d6734a627089bc3fbaf0f11073fdab05ae8852a325cd27e22defa8573ff0333"
+    }
+  ]
+}

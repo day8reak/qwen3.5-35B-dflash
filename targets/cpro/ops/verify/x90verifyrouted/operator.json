@@ -1,0 +1,35 @@
+{
+  "package": "x90verifyrouted",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifyweights-fs/chunk-verify16/routed-top8/overlay/x90verifyrouted",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "0dd8bd81c58a906d069b90bf286eae3c046efded5c5a9ba701f2f5ed0a5dd819"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "f4f9e982daa1a332a6c2148e0de65fbefb304ebfc07f840508fbbf1ff11295f7"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "8589cb814405706f9efc1d97d8274101887cb2b8561af679a6fdfe960ecded71"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90verifyrouted_impl/dynamic/x90_verify_routed_top8.cpp",
+      "sha256": "a1850845d41ff4d832de48081b8d6d65ffa7fffdce57abb95b08af234ddf5501"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90verifyrouted_impl/dynamic/x90_verify_routed_top8.py",
+      "sha256": "c49f124f632eb66a6e33bda0b98017257a4a7ccaa7c3f8db6d64932c1fef8ba4"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_verify_routed_top8.h",
+      "sha256": "4997bdfdbe7474de6980d97e3532e649266df516914a9956513e4ac3e1f584ea"
+    }
+  ]
+}

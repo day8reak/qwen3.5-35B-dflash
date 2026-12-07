@@ -1,0 +1,35 @@
+{
+  "package": "x90tilelayout",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifycompile-fs/paged-tile-layout16/overlay/x90tilelayout",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "74ca5af46d5752bbdfffea52f8a940c885cbd55f1422e18af8c8d068e901139c"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "faf95abd26c52ce8773403df2789e984b9712bcfc943d9fe7e73faacc442fb4d"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "eb58f4d97e775d542b175959aa0cac81583e395b34980313a6d06646176955bb"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90tilelayout_impl/dynamic/x90_verify_tile_layout16.cpp",
+      "sha256": "2b7888d57c746160ad1cbb3c1ae656deade1f75e96c2277a966705788fccd6db"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90tilelayout_impl/dynamic/x90_verify_tile_layout16.py",
+      "sha256": "4581acf08633aec4e19cb41df0b58ae758ce55975f7a6fdaaef94011f97ac8b8"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_verify_tile_layout16.h",
+      "sha256": "69125bb25665a5b4469deea80674f9cfc80d5552e87f92ad6f716c151e3f7de8"
+    }
+  ]
+}

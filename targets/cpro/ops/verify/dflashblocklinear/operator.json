@@ -1,0 +1,35 @@
+{
+  "package": "dflashblocklinear",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifyweights-fs/chunk-verify16/verified-vendors/dflashblocklinear",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "719658059fbe8077e2a456a99b1f8587ce72186ebbc7da7b914cc74f9db661c7"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "c5d47405f32ee4517b30b570cd8fdffaea3bb40be71d262e7d6a1a7d4fa946ea"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "0080bfbc9f2bf530eac10686325c7dc639280909341b339ebde1a7527f6471f8"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/dflashblocklinear_impl/dynamic/x90_dflash_block_linear.cpp",
+      "sha256": "c0b983610ea265970fd00cc977e4a8785d8dbb823ba7e353cb29d3a166cb5562"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/dflashblocklinear_impl/dynamic/x90_dflash_block_linear.py",
+      "sha256": "e9d0f5a211395bb2c7814f299f5da24d3747ad1d2952ba19e36e81de68cbb5c2"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_dflash_block_linear.h",
+      "sha256": "19276f0fb00f4ba402cd88d1dee04035fc310135de6dd53f18e8161ffc126a56"
+    }
+  ]
+}

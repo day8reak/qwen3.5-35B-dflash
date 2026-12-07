@@ -1,0 +1,35 @@
+{
+  "package": "x90sigmoid",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90sigmoid",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "090b473aec327d8b3be289883ff8e2b0e6336080b4fe922d1b372763ea00c1a2"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "3255c8e73981a98687474760146c262d1f02e90cb176a7d7e6c5003272a9a017"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "cd2244f8b79514c5132ec26d99eadc3e5bfc3a593388c799030dcb5de2c3eb0d"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90sigmoid_impl/dynamic/x90_sigmoid.py",
+      "sha256": "c3379a386f92bc71b52d16bb0af44e8b9501c9e7d146fe85620f622869558c1d"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90sigmoid_impl/dynamic/x90_sigmoid.cpp",
+      "sha256": "eb654d2af04312c82b23b681773f59c0c0e91481f59aecc3f5b29fb86e55f572"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_sigmoid.h",
+      "sha256": "26e23eb4f748eb54cc435839515df4836120064a68853887f087d1c5ec4f7ba6"
+    }
+  ]
+}

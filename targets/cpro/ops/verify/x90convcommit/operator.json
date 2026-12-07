@@ -1,0 +1,35 @@
+{
+  "package": "x90convcommit",
+  "phase": "verify",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifycompile-fs/verify-conv-commit16/overlay/x90convcommit",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "8f58b99ce6db657ace2c03da21b8814fad795e9df3334562694c1a48712795f5"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "7cde06868ed3a400391b4bba930461fbcb6a78612990316cb0c2c7224650f94f"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "c3b1edccc086f05a734f5fd5a8850767b35c4b426320fd073cb383bdb9b32c51"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90convcommit_impl/dynamic/x90_verify_conv_commit16.cpp",
+      "sha256": "2e05e054fe889a535f3561fd35a9288842661f65c0ae58381997d6a625836624"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90convcommit_impl/dynamic/x90_verify_conv_commit16.py",
+      "sha256": "68a231e80fd4077bd5b345d8a3bd00319f12346d4976bfc910385ec51c3f9ab6"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_verify_conv_commit16.h",
+      "sha256": "9a2fb912ab25e0b16fe663c1b5735f6e0b59842e0217a0837db1c5acab6cdbc2"
+    }
+  ]
+}
