@@ -15,7 +15,7 @@ build() {
     export TORCH_DEVICE_BACKEND_AUTOLOAD=0 GE_EXTERNAL_WEIGHT=0
     export TE_PARALLEL_COMPILER="${TE_PARALLEL_COMPILER:-2}" OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
     export PYTHONPATH="$repo/model:$env_dir/upstream/torch_delegate:$env_dir/upstream${PYTHONPATH:+:$PYTHONPATH}"
-    bash "$here/attention/build.sh" "$out/attention"
+    bash "$here/../ops/draft/attention/build.sh" "$out/attention"
     export ASCEND_CUSTOM_OPP_PATH="$out/attention/overlay/draftatt"
     for kind in core head_tile; do
         mkdir "$out/$kind"

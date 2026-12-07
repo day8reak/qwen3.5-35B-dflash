@@ -45,6 +45,6 @@ bash "$model/run.sh" board "$work/models" "$work/top1/omc/stable_arg_max.omc" "$
 
 ## 注意力实现
 
-[PyTorch 导出入口](export_air.py) 读取原模型的 69 个权重。Q/K/V 使用 BSND 顺序，32 个 query 头分成 8 组，每组共享 1 个 KV 头。`DraftAttention` 是这个固定形状的 Ascend C 实现，在设备上用 FP32 完成 QK 点积、softmax 和 V 加权求和，最终写回 FP16。布尔掩码中的 True 屏蔽该位置。各行至少有一个可见 key；最后一层使用全 False 掩码。[Host 注册](attention/op_host/draft_attention.cpp) · [设备 kernel](attention/op_kernel/draft_attention.cpp)
+[PyTorch 导出入口](export_air.py) 读取原模型的 69 个权重。Q/K/V 使用 BSND 顺序，32 个 query 头分成 8 组，每组共享 1 个 KV 头。`DraftAttention` 是这个固定形状的 Ascend C 实现，在设备上用 FP32 完成 QK 点积、softmax 和 V 加权求和，最终写回 FP16。布尔掩码中的 True 屏蔽该位置。各行至少有一个可见 key；最后一层使用全 False 掩码。[Host 注册](../ops/draft/attention/op_host/draft_attention.cpp) · [设备 kernel](../ops/draft/attention/op_kernel/draft_attention.cpp)
 
 对照第一层中间值时，内置 `FusedInferAttentionScore` 的一版 BSND 图中，Q、K、V 对 PyTorch 的余弦均高于 0.99998，注意力输出仅为 0.186。独立验证自定义算子覆盖第一层实际 Q/K/V 与因果掩码、随机输入与全可见掩码、随机输入与非连续掩码。每组重复三次，组内逐字节一致。修正仅针对该用例、软件版本和设备。

@@ -19,7 +19,7 @@ def contract(policy, shape):
 
 def register(torchair):
     """Reuse the operator's portable schema/Meta/converter in this process."""
-    path = Path(__file__).resolve().parents[4] / 'targets/cpro/ops/draft-top1/python/stable_arg_max.py'
+    path = Path(__file__).resolve().parents[4] / 'targets/cpro/ops/draft/stable_arg_max/python/stable_arg_max.py'
     module = sys.modules.get('stable_arg_max')
     if module is None:
         spec = importlib.util.spec_from_file_location('stable_arg_max', path)

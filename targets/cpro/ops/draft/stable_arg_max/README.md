@@ -7,7 +7,7 @@ StableArgMax 对每一行 FP16 词表 logits 求最大值，并列时返回最�
 从仓库根目录执行，主机环境按 [X90 环境配置 skill](../../../../.skills/setup-x90-environment/SKILL.md) 安装。下例用真实 Torch 自定义算子导出 `Data → StableArgMax → NetOutput`。CANN 9.3.0 从本仓库的 `op_host` 和 `op_kernel` 构建，在用例目录生成独立的算子注册目录，ATC 读取 AIR 编译 KirinX90 OMC。
 
 ```bash
-scripts="$PWD/targets/cpro/ops/draft-top1/scripts"
+scripts="$PWD/targets/cpro/ops/draft/stable_arg_max/scripts"
 env_dir="$HOME/.local/share/cann-x90/9.3.0"
 frontend="$HOME/.local/share/cann-x90/pytorch-2.9"
 work="$HOME/x90-draft-top1"

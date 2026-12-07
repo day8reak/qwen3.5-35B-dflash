@@ -43,7 +43,7 @@ from qwen35_moe_dflash.target.layer_probe import batch as target_layer_probe
 from qwen35_moe_dflash.target.layer_probe.common import KIND as TARGET_LAYER_KIND
 
 # Operator-local GE probe: NumPy only; Torch bindings stay on the weights server.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ops/draft-top1/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ops/draft/stable_arg_max/scripts'))
 import stable_arg_max_ge
 
 PYTORCH_CASES = set(STAGES.values())

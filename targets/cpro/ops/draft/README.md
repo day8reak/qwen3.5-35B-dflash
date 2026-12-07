@@ -1,12 +1,13 @@
-# Draft 自定义算子（六层 DFlash Draft）
+# Draft 自定义算子
 
-六层 Draft 的自定义算子分两类：
+六层 DFlash Draft 的自定义算子统一放在本目录：
 
-1. **Draft 专属**，已在仓库中：
-   - `targets/cpro/draft-public/attention/`：`draft_attention` 的 op_host/op_kernel；
-   - `targets/cpro/ops/draft-top1/`：`stable_arg_max` 的 op_host/op_kernel/operator.json。
-2. **与 Target 共用**的 X90 算子（`x90gdngate`、`x90gdnconv`、`x90rmsdelta`、`x90lmhead`、`x90token`、`x90concat`、`x90smalltoken` 等）：
-   - 源码已归档在 `targets/cpro/ops/verify/` 与 `targets/cpro/ops/prefill/` 的同名包中；
-   - 这些包是同一份 overlay 源，Draft 编译时复用，不需要重复提交。
+```
+targets/cpro/ops/draft/
+  attention/          # DraftAttention：QK/softmax/V 的 Ascend C 实现（op_host + op_kernel + build.sh）
+  stable_arg_max/     # stable_arg_max：词表 logits 取最大索引（op_host + op_kernel + scripts + operator.json）
+```
 
-如果后续 Draft 走独立的注册清单（`registration.json`），把清单和差异包补到本目录即可。
+- `attention/` 原位于 `targets/cpro/draft-public/attention`，已迁移；`draft-public` 的脚本和文档已更新指向新路径。
+- `stable_arg_max/` 原位于 `targets/cpro/ops/draft-top1`，已迁移；`operator.json` 中的 `id` 保留 `draft-top1` 以兼容旧记录。
+- 与 Target 共用的 X90 包（`x90gdngate`、`x90gdnconv`、`x90rmsdelta`、`x90lmhead`、`x90token`、`x90concat`、`x90smalltoken` 等）归档在 `targets/cpro/ops/verify/` 与 `targets/cpro/ops/prefill/` 的同名包中，不在此重复。
