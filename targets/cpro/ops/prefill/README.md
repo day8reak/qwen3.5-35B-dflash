@@ -6,4 +6,4 @@
 - 布局与 `targets/cpro/ops/verify` 相同：每个子目录保留 `op_impl/op_api/op_proto/framework`，附 `operator.json` 记录来源与 SHA-256
 - 编译产物（.so/.o）不纳入
 
-注意：`cprotarget` 包未在本次快照中找到源目录，后续补入。
+`cprotarget` 已补入。

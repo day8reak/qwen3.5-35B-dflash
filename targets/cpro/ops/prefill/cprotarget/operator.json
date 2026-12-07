@@ -1,0 +1,35 @@
+{
+  "package": "cprotarget",
+  "phase": "prefill",
+  "source": "/tmp/cpro-release-t64.X7AHaOf5/production-source-20261202-1527/window-mutation/vendor/cprotarget",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "274727848614cd4f314123c98e218a48e9ced34a109985e364d833e14441a601"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "f1ff51e3e91e1aab984965ccf9c0d719c3e23a5bb817441f0b08f8b9a1e8fc98"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "c59970d9eda3010a9493dd201e9119c774cb2ed5ff1280d945a7d749b8fc16b1"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/cprotarget_impl/dynamic/conv_state_window.cpp",
+      "sha256": "068604df8ad3b5eb80a035c03bdb04c0d1f998ccccb857d6bc82108b1e139e80"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/cprotarget_impl/dynamic/conv_state_window.py",
+      "sha256": "5845401a757da5979e3a28a72e20e6eff7d60ff2c71cee62b5d0254c2bfb2a32"
+    },
+    {
+      "path": "op_api/include/aclnn_conv_state_window.h",
+      "sha256": "3dbe8676eb684ee9dd07cbda6705d198a40385630555e0a8fc82844985c9ad97"
+    }
+  ]
+}
