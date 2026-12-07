@@ -1,0 +1,35 @@
+{
+  "package": "x90rmsdelta",
+  "phase": "prefill",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90rmsdelta",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "985523719fee00c153b032adbfd13cf3ac866662e2e0d06e528a14e7bf248df8"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "26bbef1b73b01648349f54ea409adcdfe4b5c0d966257b850d3d17c63b23fee3"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "6c3161679abb155dc02f54f0b056fc434fa265cb71424c33995f4c0f19c4254b"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90rmsdelta_impl/dynamic/x90_offset_rmsnorm.cpp",
+      "sha256": "a17a9cc7d35bdecb42e833e8e3c6923bfad4eb547714d2572ee1420c74a468f9"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90rmsdelta_impl/dynamic/x90_offset_rmsnorm.py",
+      "sha256": "87862ba3894b78bb4088dcd3138682ed6660f9338631d61df538e4cfc55bcbc2"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_offset_rmsnorm.h",
+      "sha256": "3f7623a58cfdcf39ac4fe7bb79ab636af7797ecf8af8d01f99d9744571419bf7"
+    }
+  ]
+}

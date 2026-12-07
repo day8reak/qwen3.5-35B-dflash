@@ -1,0 +1,35 @@
+{
+  "package": "x90sharedgate",
+  "phase": "prefill",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90sharedgate",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "f6819ac89670f384a4e0020507283dba6214322c2f08c923e023b74cd198ce55"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "cb03c3de449e278de7a5ecf491415fee8b3d7e90d100803009a658448f5368d3"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "9711ed012bad7c2becdda59b8fb6c1a8398e0ed85b776ad499c61b9561063087"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90sharedgate_impl/dynamic/x90_shared_gate_dot.cpp",
+      "sha256": "4277fa565ced0910446355a2997df5cdb4056eca82c4a5f1d202af1f4bc49284"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90sharedgate_impl/dynamic/x90_shared_gate_dot.py",
+      "sha256": "7a3f96e07d333f48bd90e8977d7ca28bec0915993767f1c8c690867f65fad3ff"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_shared_gate_dot.h",
+      "sha256": "f8ee2168b2ebf5ba3e20ec19deefa824e29a376ef7a349f07994db06f724e59e"
+    }
+  ]
+}

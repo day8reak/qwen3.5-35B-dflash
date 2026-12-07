@@ -1,0 +1,387 @@
+{
+  "package": "x90target",
+  "phase": "prefill",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90target",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "7ae3a6881f83cc032ebbeb87f6ff49f9894c1f3088f68283d814245bddf897e5"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "4c2dae37281dae3d7b14bb669f8e923d24d11df9d2ff4c255802e9ff07346bf4"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "b7da75575651624ccc3b6b4e2598146b518fe7b38eaa94383bea21dbe17f7bab"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/adn_fused_infer_attention.py",
+      "sha256": "9fb627856ae31814dbc53ca1ac28752c90afdf741e325857cddd3a418c0dc256"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/l0c_to_gm_iterator.h",
+      "sha256": "9641c24a41f485e784ce618b566c699d60ebc6200575035fe418897e48702fd9"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_gating_top_k_softmax.cpp",
+      "sha256": "eefe46723167bafbf0b96dd0701c5a3b81f5e1e334a81a782cf58bdc20747c03"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/hardware.h",
+      "sha256": "d9341d3189d56259d21c1fdefdc2cff2d9860d914e7b32229445b07e0e8b4724"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/unpad_paged_attention_decoder.h",
+      "sha256": "43756f47e7d4fd2046abe737773316598cb5128b6467c742ef33bd4bbeab2735"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/dynamic_quant_multi_row.h",
+      "sha256": "173ee3f0b1e8a1846a9d90ea1a3084047a08e93e5b068b6d3473b6feb645dfcb"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/quant_batch_matmul_v3_a8w4.h",
+      "sha256": "7068870266fe52b09b1811ce3f4845ecf8ded0a64a7372c0380794e4797fc9a7"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_v3_full_load_base.h",
+      "sha256": "bcf22c26728ca2392ae753eb773ddb826f14f245879abeb9e3e4b6c42d83f144"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/simd.h",
+      "sha256": "5e8c040ffba9b4322208905ea46cf7e309249164811c77e2dfee1d4dd7f9b55f"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/grouped_matmul_utils.h",
+      "sha256": "4184e338101e3042488eb4636e10d698225cb17622244e31fdfd6fd212376273"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/mma.h",
+      "sha256": "8ea966cc2ce1e1bdc24aeaa004ccd58180e886f286c4e93fd139861ee18fcb62"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_finalize_routing_v2_fp_db_all_bias.h",
+      "sha256": "f949c00f01a959ff381598cc954759f2ef982f6887f0be3d433b40f5d2b3a414"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/common_func.h",
+      "sha256": "8426109f137f89c573b4cf62b78f74ac22219752c36db0ceb02414dde5b02a6c"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/quant_batch_matmul_v3_tiling_data.h",
+      "sha256": "bf374dd0defc37f84040e292565b51e363c3a2fdd9e0d8a625d1dea665561545"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/gm_to_ub_iterator.h",
+      "sha256": "5d39a7e411b699047a6f10a45e495a2bb2b0a77f32405a31cbf76c6c8e5f1079"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_v3_expert_tokens_count.h",
+      "sha256": "6577f1ab38dff803f3405987e7198099a55b6e279bee8faaebba82f10d1a9866"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/grouped_matmul_v555.py",
+      "sha256": "3760a76dfbb0c4fc597b4eaee30009cb61df2f9cd3729cabb47114018e09f712"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/cache_update.cpp",
+      "sha256": "4cb690d632b569978547d19a50aec71e1b2f4d18f4ee9b5259d8eef84c532f12"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/ifa_public_define.h",
+      "sha256": "95063b18d07f17d3efbd6d21581b0a76da8621280a29a628cc0c94efef242cf1"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/cache_update.py",
+      "sha256": "3e183818ee2cbfbe20ff93d99834021292707a09db911c23e2250d2e5b8f9f73"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_finalize_routing_v2.cpp",
+      "sha256": "927a7910bd0d2794f96e92410a433b51bcdc5631150edf720b5f7f50ff51ff3d"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/layout.h",
+      "sha256": "2527c72eaf9231ab157914aa48ae367c75292172e77eeda3251a15f03abe4a0b"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/silu_patch.py",
+      "sha256": "44e5cb83267a05a682acd791a5b3407bbda8ec31294c1f392ed0a08b7ee80eec"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/mem.h",
+      "sha256": "7af6254217baed479f6965be0ab1eaf71aa30aa0a860354398d756bcea76d3e2"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/bitcast.py",
+      "sha256": "3025828f06f8806be8ce7e9eac2ba4f8d7a664b2ac1c1aaebc7fa399f4a65fd8"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/dynamic_quant.h",
+      "sha256": "71b84ee68fee7cb3d36196dff49b31676211a5b35038da39a7350bdab350a2f0"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/reduce_sum_cpro.cpp",
+      "sha256": "4c7c28ed544ea212c9fde743504d5028747c89a14a700854a7df97f14bb616a8"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_v3_row_idx_gather.h",
+      "sha256": "fb7a5374c5b6b74bf523a6181070508b00fcf14e8778433d4eb8c707d411eb4c"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/quant_batch_matmul_v4444.py",
+      "sha256": "896596be4a84158fb690389da74258acd574297b20b2b6053f8b5bd4cea578b2"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/util.h",
+      "sha256": "791464a85c23e17f6994752bf2a4c2fd93dbc61f455c6898001449d9fd6d18a6"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/softplus_patch.cpp",
+      "sha256": "61dd4bec820ba5adec845fb7087d1e5c9fc6d5198237ad1bec781989c0380ce2"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_init_routing_v3.cpp",
+      "sha256": "0a479a901fed370bb23728e86c52b2c05498ca30ae79466522a172973aeda52d"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_finalize_routing_v2_common.h",
+      "sha256": "7dc80ff496e38a8e4ec86a395f4426afa4cf8af72a7c2ab0d3b775b9a20d0c31"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/quant_batch_matmul_v3_int8.h",
+      "sha256": "79bf2fd99dea994d19139c04c5ceabc192c81e4a87a5b0f67e63fb66b9c0ba1a"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/iterator.h",
+      "sha256": "9d7164dd6a20643a5539e3d4b60538e775ee7ebe8ca5c97ff7ba030eeb87dce2"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_finalize_routing_v2.py",
+      "sha256": "7dbef9f414822a93d9283b6b4c3f6239a4ef2b1fdda8109d55764470d5100123"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/softplus_patch.py",
+      "sha256": "8d0c1285bf64f0a2c7f5bc237b5272468155bfee9214b647ad2a25944729ee8e"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_init_routing_v3.py",
+      "sha256": "851ac444b44a640336e78e0ac1d87c10e2cd9741c0afcd9d89e71b8e5699e6bf"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_v3_full_load_unquantized.h",
+      "sha256": "a7e02609796d59c01335e8282c4c3eaded068942779de1e0effbed89dfca795e"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/gmm_s8s4.h",
+      "sha256": "976f666e88f6c53c78472ade30c8808ba5cbabf630f604c2fe9de58309b3c245"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/reference.h",
+      "sha256": "1f80cfe002dc846c704236c2ca263c638e7f1dac0613d8a4010864459fd44954"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/dynamic_quant.py",
+      "sha256": "fbdecd760a40f866269244a7694716d3a5f39a66de0a5e3f79ae5b375121d809"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/dynamic_quant_base.h",
+      "sha256": "12670ccb84079b12e695f516351d452d2dc3b600768e2d7af814b86d0b140aae"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/dropmask.h",
+      "sha256": "9751ec925c4cb6890461a0781b0360605a8861ba523a7b28641df763f3299f2f"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/l1_to_fb_iterator.h",
+      "sha256": "64928b070343cd450eb306a7b1ca88602282837bb1cf2be25a07d84477d22691"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/l1_to_l0_iterator.h",
+      "sha256": "4221730e52551562cd92f4f58e61c0b52d82389bc0497445fd1df1f9c9b9cebc"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/l0c_to_l1_iterator.h",
+      "sha256": "db64dade9b837055453bf9a041a5862fe8d404eebb7ca17f82fe4de42b6158c4"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/gm_to_l1_iterator.h",
+      "sha256": "11c8cd362dd98bedd0c820167b34ffaeb73a10e28b8729d80808a994b11b20a0"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/pse.h",
+      "sha256": "eab7532780dab94275f9e18671cc95f28276b570e887007a7a895f0bf2920e54"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_v3_common.h",
+      "sha256": "79396ebeed2eb7a3a71fe1ec328c7a6a438806f666e358000e2d4004ac0e90b7"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/l1_to_ub_iterator.h",
+      "sha256": "1426fdc5da3c3ad6ea0074fc7bc29a6811a0691879b0b2ce9f111bb381a50e0a"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/quant_batch_matmul_v3_utils.h",
+      "sha256": "31102862c9726d28f6336a8cd460f64e0ecfb7afd0553fee65dc7cb78045076e"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/grouped_matmul_a8w4_msd.h",
+      "sha256": "65be98fe2a7f948ce04e7046aa9347e5069a332915be39aa324cc0ac435cd0ee"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/common.h",
+      "sha256": "788ba18c015747a1b47bac9b056ed7dc5ff294f014867dbc73c000b355cb1be0"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/rmsnorm_patch.py",
+      "sha256": "220f3a433b34ee3b0fbd606a8a07c970b35ca22875ca6f7fa638e829f3a4f3e2"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_v3_gather_out.h",
+      "sha256": "a87b4601ab5ea3979c9311b58b66082077accc002864d321de539c94655c3404"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/quant_batch_matmul_v3_a8w4_utils.h",
+      "sha256": "62b15d5106401f9a0f3c5137d760d10ba16a0645ba27117928da82c3c88d3e16"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/silu_patch.cpp",
+      "sha256": "6c1b62f90c3d74961240e8a31632892ea04b7bf706f42e1f53290d02de5cc04d"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/adn_fused_infer_attention.cpp",
+      "sha256": "afb41d98c328fb70c8f24ce87c704018ffd6aa277bf74145685f6a84d7fa19ce"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/quant_batch_matmul_v4444.cpp",
+      "sha256": "94a2fc225bbdcd55fa2a0cf328dd8dbc42b51a337dd6c2702b422a99efd64fd1"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/l1_to_bt_iterator.h",
+      "sha256": "1bfcf12d8f59b74665e2cd2af8019bbcbe11ca2de2106a91413be6fd64096383"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/dynamic_quant.cpp",
+      "sha256": "5a4929f665a26398abae62d851b504bf8299fbde0458d82b83fdb46474b0abca"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/l0c_to_ub_iterator.h",
+      "sha256": "994dc7fc287b79b14508e17ae311eafb555bc2bea3b052c7ab6ad906732e061b"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_gating_top_k_softmax.py",
+      "sha256": "77010e61d3ec33a58dca886a83125334650f0690ab6f2eb0b67346413b470af2"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/chunk_gated_delta_rule.py",
+      "sha256": "f066efade8be755bf97a18bc73db697d0f851dd22b5f67020165945c7da0368b"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_v3_sort_base.h",
+      "sha256": "d031d2980a0ccdf5ca7d6604ccac1289f64c5a4d4e41c818bc3791876018d8fa"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/reduce_sum_cpro.py",
+      "sha256": "1b55ee9f89ef66bbfb72403a5bb17b562eec46d6c6dba4969d1b544b1eab040a"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/grouped_matmul_v555.cpp",
+      "sha256": "d0b14b8e3a35eebf59bf252ce2cb5f6f2d0c54d6af0987ae42b7cb72277deed7"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/bitcast.cpp",
+      "sha256": "8fefb5a1d69e71a4b4812e45a8094a8121a6fe66a451253ee1aa4636fa2e9a4e"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/moe_v3_sort_one_core.h",
+      "sha256": "afe039b7beb6f35ace376e1b0b069579a1377b693dbdeadbd3cf706f13d215c5"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/quant_batch_matmul_v3_a8w4_core.h",
+      "sha256": "d01bfa3d46125cf910dc102d89df8c33e571d381cc9ca688ef605c28377a504a"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/rmsnorm_patch.cpp",
+      "sha256": "67423174bbb743f06f3a5071b48f75af358ac3bfcdb847274adf5a8c094f9498"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/chunk_gated_delta_rule.cpp",
+      "sha256": "d9a9748b52617fcd5779f879935f15ba7b10263924a84a747b2a9b7ab1a20eef"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/regbase/attenmask.h",
+      "sha256": "f08b48917e2c704c839c6a3b73ae2e38ea4ac0713df55bae0239e9e174c69729"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/regbase/dropmask.h",
+      "sha256": "e33d585869052eedd60237f510e421a1a49d58d74f11e712a1e09ef50f48e63d"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/regbase/util_regbase.h",
+      "sha256": "ea05047e4c8c6e8f025914775f99a81c368cf2868c2e0fb247493ca55f2c4d05"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90target_impl/dynamic/regbase/pse.h",
+      "sha256": "cd0c6447ca9cb8c63dd566daa0691f11cbbf1d15eea9939dd7448cf0095faa1c"
+    },
+    {
+      "path": "op_api/include/aclnn_bitcast.h",
+      "sha256": "c271e3c9c7a54a9a229d9ccffb4c732ec91e21c324d38519ba1c93d7e566a3e2"
+    },
+    {
+      "path": "op_api/include/aclnn_reduce_sum_cpro.h",
+      "sha256": "c9d184a8494060500a8bd26a13da6957b799008537247393f024f504cd27e327"
+    },
+    {
+      "path": "op_api/include/aclnn_moe_init_routing_v3.h",
+      "sha256": "5bf8ad3827958e499cb836c1a5d14a3000e062fc3988694b1ffead04fa89dfa7"
+    },
+    {
+      "path": "op_api/include/aclnn_softplus_patch.h",
+      "sha256": "6e2aa4cac961e92593f11dae64b3cfee25d6ad54b34f84d5a47e60184e540892"
+    },
+    {
+      "path": "op_api/include/aclnn_chunk_gated_delta_rule.h",
+      "sha256": "041a6323181b52f88db7a0d31b21fbb46502ada7822db79aab178e43a877d4df"
+    },
+    {
+      "path": "op_api/include/aclnn_adn_fused_infer_attention.h",
+      "sha256": "8f1fedac35762065f121507587ee36f327309cf8f90c24e8a8f14526a7a5d155"
+    },
+    {
+      "path": "op_api/include/aclnn_silu_patch.h",
+      "sha256": "982f5b9075556d2d4975a68e4278e3f58e3a36e77586b7e162fc240e2d112878"
+    },
+    {
+      "path": "op_api/include/aclnn_moe_finalize_routing_v2.h",
+      "sha256": "c7cb42e719d0d931b7402fba27557b177ddfa3345101bd5ce0fce602b08171e5"
+    },
+    {
+      "path": "op_api/include/aclnn_quant_batch_matmul_v4444.h",
+      "sha256": "5f1896f40b5ec49c3905f7156e2ee159cec49479442d59f53b9e595e2b5afc22"
+    },
+    {
+      "path": "op_api/include/aclnn_rmsnorm_patch.h",
+      "sha256": "2ec762f75ca18d003dcc941bef62ec7c4e90d247fd988c6143486adbbccbf9ad"
+    },
+    {
+      "path": "op_api/include/aclnn_cache_update.h",
+      "sha256": "21cd0d98e54e97d3188c9d09f89db55c160fdfd37e4fa6c92a4bbec71a41d0b4"
+    },
+    {
+      "path": "op_api/include/aclnn_moe_gating_top_k_softmax.h",
+      "sha256": "da3b1ab3dcf794f99e31b495a08ca4051f4ada6670c445122ad077f64ebacd01"
+    },
+    {
+      "path": "op_api/include/aclnn_dynamic_quant.h",
+      "sha256": "9a8f869b6c67cf0981346d3b3f6b9193a76d5b1300a939aa68cab6858a81b133"
+    },
+    {
+      "path": "op_api/include/aclnn_grouped_matmul_v555.h",
+      "sha256": "67e6ba88fec7d7216ec6ae7079fa7ff4e4875bb48d1239b4666eca8f1ae5a716"
+    }
+  ]
+}

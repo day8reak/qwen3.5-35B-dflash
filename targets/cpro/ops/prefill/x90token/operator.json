@@ -1,0 +1,35 @@
+{
+  "package": "x90token",
+  "phase": "prefill",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90token",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "2735267d2926994b578dff4b0a9b3771a2bffa0ee02f6c92eb93828aa7ecf74c"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "a3c602415e10c2f38fcb8a925e0b7973c8a679c6ff577a57532fe9b0efbbd38c"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "82251584f48c674b16f3d4fbb875fe7610c23eaa832744f8fe88bf011c4570b9"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90token_impl/dynamic/x90_q_linear_fp32_token.cpp",
+      "sha256": "5078cf2cd89c9e23cff6eb36a632f115c203e452102e6599d6808ad1baa1c087"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90token_impl/dynamic/x90_q_linear_fp32_token.py",
+      "sha256": "ca012c6d69bf0b3411bcf1e66f45b89385a2cabbe430e14d9cd47605c38882c3"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_q_linear_fp32_token.h",
+      "sha256": "b5d60f1d7cde851beaf35f0b627a5e3bda106d2dd458abb783b3d4670ae60b5f"
+    }
+  ]
+}

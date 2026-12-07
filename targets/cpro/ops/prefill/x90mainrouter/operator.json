@@ -1,0 +1,35 @@
+{
+  "package": "x90mainrouter",
+  "phase": "prefill",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90mainrouter",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "df153cf114a6737a12761ae356d3ca6ba8a0c20fb042dd2c11fd83c0606dd375"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "8da87272e688d014ab2d6173bd5fa51b9f652d89559e270feed8b2af6a7f0a62"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "3aefdcfab9a3a492445a41015ef4b18a1bd8c6582629baaf61ed338623e5de6f"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90mainrouter_impl/dynamic/x90_main_router.cpp",
+      "sha256": "7acbbbb72a7f096d8e02a5797982caa2dd75a401ae5578e65361b5010391b10e"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90mainrouter_impl/dynamic/x90_main_router.py",
+      "sha256": "0224748e408577afb44d29feb080955c66a183b4d04b0492cb604f70e82b08cc"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_main_router.h",
+      "sha256": "58a506f4e2b1544a2bb2a339b036b9c98398aa533f7889aebf9290cd5f0cce31"
+    }
+  ]
+}

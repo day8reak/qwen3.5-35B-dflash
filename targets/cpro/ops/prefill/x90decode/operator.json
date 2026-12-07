@@ -1,0 +1,35 @@
+{
+  "package": "x90decode",
+  "phase": "prefill",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90decode",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "eca2e23959d6dcf9a0b38186a856bbafaa81c6e30065eda7dc14c293857628e1"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "4a89efba139dbddedb06986c1075a54e99d9011056d124bdb1d01e1fa8e2e990"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "dcd054165db0fae159d20a02d78ff8b4609c4454ccd0b388dd28f12f72145053"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90decode_impl/dynamic/x90_decode_q_linear.cpp",
+      "sha256": "5e9f6c8d90ccd6ed76b080215072894487886b30e48b81f9efe2333ef325e54e"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90decode_impl/dynamic/x90_decode_q_linear.py",
+      "sha256": "b6577cecd6e053d68eb8780461e720dd30863415664a6016207bbd00564f3fa2"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_decode_q_linear.h",
+      "sha256": "1344ed430732d3666777bc9fd43eae9d5a00919c5c0bea0c871b0d9582f47138"
+    }
+  ]
+}

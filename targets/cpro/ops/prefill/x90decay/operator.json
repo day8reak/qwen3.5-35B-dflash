@@ -1,0 +1,35 @@
+{
+  "package": "x90decay",
+  "phase": "prefill",
+  "source": "/tmp/q35-dflash-20261201T084737Z-whole-fs/t64-taps/registration-probe/canonical/x90decay",
+  "files": [
+    {
+      "path": "op_impl/ai_core/tbe/config/kirinx90/aic-kirinx90-ops-info.json",
+      "sha256": "3e53fca299704363e7ce4aedf4e96726d97ef3db8e61cfe6ecc23d9e9514f3e0"
+    },
+    {
+      "path": "op_proto/inc/op_proto.h",
+      "sha256": "265aa47a280b5bcc828565b6ff811283aa11ae529e8a02f70f09959e261f9cb5"
+    },
+    {
+      "path": "version.info",
+      "sha256": "a20bc27a35ec5af933a0998a6f491c3785a67ebc26056a16e349096405c73635"
+    },
+    {
+      "path": "framework/plugin/npu_supported_ops.json",
+      "sha256": "9c75617a93ccc4015ee17d2eaf50f5be25804a045458d14b51fe1525ba9d6bcd"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90decay_impl/dynamic/x90_gdr_decay_fp32.py",
+      "sha256": "5567df44903b05c7f191876294439366eae2618dca344a4d86ea0688e0e763c1"
+    },
+    {
+      "path": "op_impl/ai_core/tbe/x90decay_impl/dynamic/x90_gdr_decay_fp32.cpp",
+      "sha256": "2667e93107d90126f14fd302e6a970c279a6d622df2d0da09752134f94e6982d"
+    },
+    {
+      "path": "op_api/include/aclnn_x90_gdr_decay_fp32.h",
+      "sha256": "4e7520ecb7c36a3c49199060c625994211e9a5e300d3c60867bcc88e6744fd75"
+    }
+  ]
+}
