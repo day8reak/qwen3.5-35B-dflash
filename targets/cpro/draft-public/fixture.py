@@ -6,7 +6,7 @@ import sys
 
 import torch
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "ops/draft-top1/scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "ops/draft/stable_arg_max/scripts"
 sys.path.insert(0, str(SCRIPTS))
 from public_draft_logits import ROOT, DFlashDraftModel, audit_dflash_checkpoint, target_tensors
 

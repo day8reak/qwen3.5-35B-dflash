@@ -25,7 +25,7 @@ HAD-W32（KirinX90，OpenHarmony 7.1.0.21）的 `HIAI_F` 执行六层 OMC、词�
 
 ```bash
 model="$PWD/targets/cpro/draft-public"
-top="$PWD/targets/cpro/ops/draft-top1/scripts"
+top="$PWD/targets/cpro/ops/draft/stable_arg_max/scripts"
 env_dir="$HOME/.local/share/cann-x90/9.3.0"
 frontend="$HOME/.local/share/cann-x90/pytorch-2.9"
 work=$(mktemp -d "$HOME/x90-draft-XXXXXX")
