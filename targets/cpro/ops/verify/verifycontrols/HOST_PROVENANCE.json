@@ -1,0 +1,10 @@
+{
+  "package": "verifycontrols",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifyweights-fs/chunk-verify16/control-native/project/op_host",
+  "files": [
+    "x90_verify_accept16.cpp",
+    "x90_verify_accept16_tiling.h",
+    "x90_verify_route16.cpp",
+    "x90_verify_route16_tiling.h"
+  ]
+}

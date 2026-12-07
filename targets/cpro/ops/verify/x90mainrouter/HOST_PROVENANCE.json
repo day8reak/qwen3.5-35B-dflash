@@ -1,0 +1,8 @@
+{
+  "package": "x90mainrouter",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifyweights-fs/chunk-verify16/router16/project/op_host",
+  "files": [
+    "x90_main_router.cpp",
+    "x90_main_router_tiling.h"
+  ]
+}

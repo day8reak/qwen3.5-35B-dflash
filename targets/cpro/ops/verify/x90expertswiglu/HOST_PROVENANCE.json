@@ -1,0 +1,8 @@
+{
+  "package": "x90expertswiglu",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/expert-swiglu-fused/project/op_host",
+  "files": [
+    "target_expert_swiglu.cpp",
+    "target_expert_swiglu_tiling.h"
+  ]
+}

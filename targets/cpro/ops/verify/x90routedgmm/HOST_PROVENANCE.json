@@ -1,0 +1,8 @@
+{
+  "package": "x90routedgmm",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/gmm-exact/project/op_host",
+  "files": [
+    "x90_routed_gmm_fp32.cpp",
+    "x90_routed_gmm_fp32_tiling.h"
+  ]
+}

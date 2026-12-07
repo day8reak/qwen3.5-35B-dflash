@@ -1,0 +1,8 @@
+{
+  "package": "x90token",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/qlinear-fp32-token/project/op_host",
+  "files": [
+    "x90_q_linear_fp32_token.cpp",
+    "x90_q_linear_fp32_token_tiling.h"
+  ]
+}

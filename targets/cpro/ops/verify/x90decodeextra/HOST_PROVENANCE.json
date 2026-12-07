@@ -1,0 +1,8 @@
+{
+  "package": "x90decodeextra",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/qlinear-t1-expanded/project/op_host",
+  "files": [
+    "x90_decode_q_linear_extra.cpp",
+    "x90_decode_q_linear_extra_tiling.h"
+  ]
+}

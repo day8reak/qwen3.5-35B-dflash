@@ -1,0 +1,8 @@
+{
+  "package": "x90weighted",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/moe-routing-precise/project/op_host",
+  "files": [
+    "x90_weighted_expert_sum.cpp",
+    "x90_weighted_expert_sum_tiling.h"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "package": "x90rmsdelta",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/rms-nearest/offset/project/op_host",
+  "files": [
+    "x90_offset_rmsnorm.cpp",
+    "x90_offset_rmsnorm_tiling.h"
+  ]
+}

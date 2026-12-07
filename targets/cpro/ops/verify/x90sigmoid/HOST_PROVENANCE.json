@@ -1,0 +1,8 @@
+{
+  "package": "x90sigmoid",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/sigmoid-op/project/op_host",
+  "files": [
+    "x90_sigmoid.cpp",
+    "x90_sigmoid_tiling.h"
+  ]
+}

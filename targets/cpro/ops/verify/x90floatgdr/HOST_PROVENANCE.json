@@ -1,0 +1,8 @@
+{
+  "package": "x90floatgdr",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/gdr-performance/head-parallel/project/op_host",
+  "files": [
+    "x90_float_gate_gdr.cpp",
+    "x90_float_gate_gdr_tiling.h"
+  ]
+}

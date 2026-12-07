@@ -1,0 +1,7 @@
+{
+  "package": "x90querygate",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifycompile-fs/paged-query-gate16/src/op_host",
+  "files": [
+    "x90_verify_query_gate16.cpp"
+  ]
+}

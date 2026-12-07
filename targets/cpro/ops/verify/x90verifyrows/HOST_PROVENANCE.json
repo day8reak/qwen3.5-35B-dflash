@@ -1,0 +1,12 @@
+{
+  "package": "x90verifyrows",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifyweights-fs/chunk-verify16/native-row-operators/project/op_host",
+  "files": [
+    "x90_gdr_decay_fp32.cpp",
+    "x90_gdr_decay_fp32_tiling.h",
+    "x90_q_linear_small_fp32_token.cpp",
+    "x90_q_linear_small_fp32_token_tiling.h",
+    "x90_shared_gate_dot.cpp",
+    "x90_shared_gate_dot_tiling.h"
+  ]
+}

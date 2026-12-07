@@ -1,0 +1,8 @@
+{
+  "package": "x90gdnconv",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/conv-op/custom/project/op_host",
+  "files": [
+    "target_gdn_conv4.cpp",
+    "target_gdn_conv4_tiling.h"
+  ]
+}

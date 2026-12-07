@@ -1,0 +1,7 @@
+{
+  "package": "x90tilelayout",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifycompile-fs/paged-tile-layout16/src/op_host",
+  "files": [
+    "x90_verify_tile_layout16.cpp"
+  ]
+}

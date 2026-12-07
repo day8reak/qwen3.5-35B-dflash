@@ -1,0 +1,8 @@
+{
+  "package": "x90pages",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/attention-real-l3/functional-op/project/op_host",
+  "files": [
+    "x90_paged_cache_update.cpp",
+    "x90_paged_cache_update_tiling.h"
+  ]
+}

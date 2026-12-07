@@ -1,0 +1,7 @@
+{
+  "package": "x90verifyconv",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifycompile-fs/verify-conv16/src/op_host",
+  "files": [
+    "x90_verify_conv16.cpp"
+  ]
+}

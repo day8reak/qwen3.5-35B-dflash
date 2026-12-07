@@ -1,0 +1,8 @@
+{
+  "package": "x90lmhead",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/lm-head-precise/project/op_host",
+  "files": [
+    "x90_exact_lm_head.cpp",
+    "x90_exact_lm_head_tiling.h"
+  ]
+}

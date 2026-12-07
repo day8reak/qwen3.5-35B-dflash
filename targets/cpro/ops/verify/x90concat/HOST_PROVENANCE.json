@@ -1,0 +1,8 @@
+{
+  "package": "x90concat",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/concat-op/project/op_host",
+  "files": [
+    "x90_concat_pair.cpp",
+    "x90_concat_pair_tiling.h"
+  ]
+}

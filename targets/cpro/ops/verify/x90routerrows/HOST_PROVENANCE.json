@@ -1,0 +1,8 @@
+{
+  "package": "x90routerrows",
+  "source": "/home/cann/workspaces/ai-model-workspace/.work/qwen3.5-35B-moe/20261129T064752Z-8332-b55684/target-private-build/router-norm-op/rows/project/op_host",
+  "files": [
+    "x90_router_normalize_rows.cpp",
+    "x90_router_normalize_rows_tiling.h"
+  ]
+}

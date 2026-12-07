@@ -1,0 +1,70 @@
+#include "register/op_def_registry.h"
+#include <initializer_list>
+
+namespace {
+bool Same(const gert::Shape& shape, std::initializer_list<int64_t> dims)
+{
+    if (shape.GetDimNum() != dims.size()) return false;
+    size_t i = 0;
+    for (auto length : dims) {
+        if (shape.GetDim(i++) != length) return false;
+    }
+    return true;
+}
+
+bool Valid(const gert::Shape& projected, const gert::Shape& history, const gert::Shape& filter)
+{
+    return Same(projected, {1, 16, 8192}) && Same(history, {1, 8192, 4}) &&
+           Same(filter, {8192, 1, 4});
+}
+
+ge::graphStatus Infer(gert::InferShapeContext* ctx)
+{
+    if (!ctx || !ctx->GetInputShape(0) || !ctx->GetInputShape(1) ||
+        !ctx->GetInputShape(2) || !ctx->GetOutputShape(0) ||
+        !Valid(*ctx->GetInputShape(0), *ctx->GetInputShape(1), *ctx->GetInputShape(2))) {
+        return ge::GRAPH_FAILED;
+    }
+    *ctx->GetOutputShape(0) = *ctx->GetInputShape(0);
+    return ge::GRAPH_SUCCESS;
+}
+
+ge::graphStatus Type(gert::InferDataTypeContext* ctx)
+{
+    if (!ctx || ctx->GetInputDataType(0) != ge::DT_FLOAT16 ||
+        ctx->GetInputDataType(1) != ge::DT_FLOAT16 ||
+        ctx->GetInputDataType(2) != ge::DT_FLOAT16) return ge::GRAPH_FAILED;
+    ctx->SetOutputDataType(0, ge::DT_FLOAT16);
+    return ge::GRAPH_SUCCESS;
+}
+
+ge::graphStatus Tile(gert::TilingContext* ctx)
+{
+    if (!ctx || !ctx->GetInputShape(0) || !ctx->GetInputShape(1) ||
+        !ctx->GetInputShape(2) || !ctx->GetRawTilingData()) return ge::GRAPH_FAILED;
+    if (!Valid(ctx->GetInputShape(0)->GetStorageShape(), ctx->GetInputShape(1)->GetStorageShape(),
+               ctx->GetInputShape(2)->GetStorageShape())) return ge::GRAPH_FAILED;
+    auto* workspace = ctx->GetWorkspaceSizes(1);
+    if (!workspace) return ge::GRAPH_FAILED;
+    workspace[0] = 0;
+    ctx->SetBlockDim(1);
+    ctx->GetRawTilingData()->SetDataSize(0);
+    return ge::GRAPH_SUCCESS;
+}
+}
+
+namespace ops {
+class X90VerifyConv16 : public OpDef {
+public:
+    explicit X90VerifyConv16(const char* name) : OpDef(name)
+    {
+        for (auto port : {"projected", "history", "filter"}) {
+            Input(port).ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+        }
+        Output("conv").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+        SetInferShape(Infer).SetInferDataType(Type);
+        AICore().SetTiling(Tile).AddConfig("kirinx90");
+    }
+};
+OP_ADD(X90VerifyConv16);
+}

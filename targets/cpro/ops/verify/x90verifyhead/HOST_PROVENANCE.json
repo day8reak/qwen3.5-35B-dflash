@@ -1,0 +1,8 @@
+{
+  "package": "x90verifyhead",
+  "source": "/tmp/q35-dflash-20261201T084737Z-verifyforty-fs/head-register-dequant16/project/op_host",
+  "files": [
+    "x90_verify_lm_head.cpp",
+    "x90_verify_lm_head_tiling.h"
+  ]
+}
