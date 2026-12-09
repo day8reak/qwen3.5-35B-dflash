@@ -1,0 +1,65 @@
+#ifndef OPS_VOPT_TILING_H
+#define OPS_VOPT_TILING_H
+#include "register/tilingdata_base.h"
+namespace optiling {
+BEGIN_TILING_DATA_DEF(X90MainRouterTilingData)
+TILING_DATA_FIELD_DEF(uint32_t, rows);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90MainRouter, X90MainRouterTilingData)
+
+BEGIN_TILING_DATA_DEF(TargetGdnGateTilingData)
+TILING_DATA_FIELD_DEF(uint32_t, rows);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(TargetGdnGate, TargetGdnGateTilingData)
+
+BEGIN_TILING_DATA_DEF(X90VerifyFlatAttention16V2TilingData)
+TILING_DATA_FIELD_DEF(uint32_t, unused);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90VerifyFlatAttention16V2, X90VerifyFlatAttention16V2TilingData)
+
+BEGIN_TILING_DATA_DEF(X90Chunk16PredictRanksTilingData)
+TILING_DATA_FIELD_DEF(uint32_t, headsPerCore);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90Chunk16PredictRanks, X90Chunk16PredictRanksTilingData)
+
+BEGIN_TILING_DATA_DEF(X90Chunk16ReplayRanksTilingData)
+TILING_DATA_FIELD_DEF(uint32_t, headsPerCore);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90Chunk16ReplayRanks, X90Chunk16ReplayRanksTilingData)
+
+BEGIN_TILING_DATA_DEF(X90QLinearSmallFp32TokenTilingData)
+TILING_DATA_FIELD_DEF(uint32_t, k);
+TILING_DATA_FIELD_DEF(uint32_t, n);
+TILING_DATA_FIELD_DEF(uint32_t, rows);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90QLinearSmallFp32Token, X90QLinearSmallFp32TokenTilingData)
+
+BEGIN_TILING_DATA_DEF(X90VerifyRoutedTop8TilingData)
+TILING_DATA_FIELD_DEF(uint32_t, k);
+TILING_DATA_FIELD_DEF(uint32_t, n);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90VerifyRoutedTop8, X90VerifyRoutedTop8TilingData)
+
+BEGIN_TILING_DATA_DEF(X90DflashBlockLinearTilingData)
+TILING_DATA_FIELD_DEF(uint32_t, k);
+TILING_DATA_FIELD_DEF(uint32_t, n);
+TILING_DATA_FIELD_DEF(uint32_t, rows);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90DflashBlockLinear, X90DflashBlockLinearTilingData)
+
+BEGIN_TILING_DATA_DEF(X90WeightedExpertSumTilingData)
+TILING_DATA_FIELD_DEF(uint32_t, rows);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90WeightedExpertSum, X90WeightedExpertSumTilingData)
+
+BEGIN_TILING_DATA_DEF(X90VerifyPagedCommit16TilingData)
+TILING_DATA_FIELD_DEF(uint32_t, unused);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90VerifyPagedCommit16, X90VerifyPagedCommit16TilingData)
+
+BEGIN_TILING_DATA_DEF(X90VerifyLmHeadTilingData)
+TILING_DATA_FIELD_DEF(uint32_t, unused);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90VerifyLmHead, X90VerifyLmHeadTilingData)
+}
+#endif
