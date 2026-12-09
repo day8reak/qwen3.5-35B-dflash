@@ -1,0 +1,4 @@
+interface:
+  display_name: "Kirin X90 指令级流水线波形分析"
+  short_description: "用 CAModel / msprof simulator 生成 KirinX90 多管线波形泳道图并定位单算子气泡与停顿"
+  default_prompt: "使用 $x90-simulator-waveform 对单个 KirinX90 算子做指令级仿真并生成流水线波形泳道图，定位气泡、同步停顿和优化空间。"
