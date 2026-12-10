@@ -17,3 +17,10 @@ CMakeFiles/
 *.a
 *.o
 resources.local.json
+
+# Local copies of CPro board resources
+allops/
+harmony-model-devset/
+Qwen3.5-35B-A3B/
+Qwen3.5-35B-A3B_quant/
+Qwen3.5-35B-A3B_quant_4bit/

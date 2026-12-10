@@ -66,7 +66,8 @@ def target_tensor_quantization(key, shape):
     parameters = math.prod(shape)
     record = {
         "key": key, "source_tensor": source, "shape": list(shape),
-        "source_expected_dtype": "BF16", "kind": kind, "parameters": parameters,
+        "source_expected_dtype": ("F32" if suffix in {"linear_attn.A_log", "linear_attn.norm.weight"}
+                                  else "BF16"), "kind": kind, "parameters": parameters,
         "group_size": GROUP_SIZE if kind.endswith("int4") else None,
         "weight_shape": list(shape), "weight_dtype": "float16",
         "weight_bytes": parameters * 2, "scale_shape": None,

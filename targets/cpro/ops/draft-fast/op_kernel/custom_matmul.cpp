@@ -206,10 +206,10 @@ public:
 
                     SetFlag<HardEvent::MTE1_MTE2>(0);
                     SetFlag<HardEvent::MTE1_MTE2>(2);
-                    SetFlag<HardEvent::M_MTE1>(0);
-                    SetFlag<HardEvent::M_MTE1>(1);
-                    SetFlag<HardEvent::M_MTE1>(2);
-                    SetFlag<HardEvent::M_MTE1>(3);
+                    // Single 64KB l0b split into [0..32KB) and [32KB..64KB): use global M_MTE1(4,5)
+                    // (never 0,1,2 reserved by TPipe, and never per-tile ping-pong on a single l0b!).
+                    SetFlag<HardEvent::M_MTE1>(4);
+                    SetFlag<HardEvent::M_MTE1>(5);
 
                     for (int stepi = 0; stepi < l0cTiles + 2; ++stepi) {
                         {
@@ -240,7 +240,7 @@ public:
                                     static_cast<uint16_t>(kM), static_cast<uint16_t>(kStep / 2), static_cast<uint16_t>(kTile),
                                     static_cast<uint8_t>(0), false, false, false);
                                 PipeBarrier<PIPE_M>();
-                                SetFlag<HardEvent::M_MTE1>(id + 1);
+                                SetFlag<HardEvent::M_MTE1>(5);
                             }
                         }
 
@@ -250,11 +250,11 @@ public:
                                 const int id = (tile % 2) * 2;
                                 WaitFlag<HardEvent::MTE2_MTE1>(id);
 
-                                WaitFlag<HardEvent::M_MTE1>(id);
+                                WaitFlag<HardEvent::M_MTE1>(4);
                                 LoadL1ToL0(l0b, l1BDB[tile % 2], kStep / 2, kTile, true);
                                 SetFlag<HardEvent::MTE1_M>(id);
 
-                                WaitFlag<HardEvent::M_MTE1>(id + 1);
+                                WaitFlag<HardEvent::M_MTE1>(5);
                                 LoadL1ToL0(l0b[kStep / 2 * kTile], l1BDB[tile % 2][kStep / 2 * kTile], kStep / 2, kTile, true);
                                 SetFlag<HardEvent::MTE1_M>(id + 1);
 
@@ -268,17 +268,15 @@ public:
                                     static_cast<uint16_t>(kStep / 2), static_cast<uint16_t>(kTile), static_cast<uint8_t>(0),
                                     false, false, initC);
                                 PipeBarrier<PIPE_M>();
-                                SetFlag<HardEvent::M_MTE1>(id);
+                                SetFlag<HardEvent::M_MTE1>(4);
                             }
                         }
                     }
 
                     WaitFlag<HardEvent::MTE1_MTE2>(0);
                     WaitFlag<HardEvent::MTE1_MTE2>(2);
-                    WaitFlag<HardEvent::M_MTE1>(0);
-                    WaitFlag<HardEvent::M_MTE1>(1);
-                    WaitFlag<HardEvent::M_MTE1>(2);
-                    WaitFlag<HardEvent::M_MTE1>(3);
+                    WaitFlag<HardEvent::M_MTE1>(4);
+                    WaitFlag<HardEvent::M_MTE1>(5);
 
                     if (kChunks > 1) {
                         SetFlag<HardEvent::M_FIX>(0);

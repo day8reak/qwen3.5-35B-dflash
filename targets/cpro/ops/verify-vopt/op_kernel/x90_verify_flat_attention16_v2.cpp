@@ -332,18 +332,18 @@ extern "C" __global__ __aicore__ void x90_verify_flat_attention16_v2(
                 // Double-buffered 4 x [16, 256] L1->UB unpack + Cast + rescaleAdd16x256!
                 WaitFlag<HardEvent::FIX_MTE1>(EVENT_ID5);
                 DataCopy(pv_h0, l1_PV[0], 4096);
-                SetFlag<HardEvent::MTE1_V>(EVENT_ID6);
+                SetFlag<HardEvent::MTE1_V>(EVENT_ID0);
                 for (uint32_t sl = 0; sl < 4; ++sl) {
                     const uint32_t ps = sl & 1;
                     const uint32_t pn = ps ^ 1;
                     if (sl + 1 < 4) {
-                        if (sl >= 1) WaitFlag<HardEvent::V_MTE1>(pn ? EVENT_ID7 : EVENT_ID6);
+                        if (sl >= 1) WaitFlag<HardEvent::V_MTE1>(pn ? EVENT_ID1 : EVENT_ID0);
                         DataCopy(pn ? pv_h1 : pv_h0, l1_PV[(sl + 1) * 4096], 4096);
-                        SetFlag<HardEvent::MTE1_V>(pn ? EVENT_ID7 : EVENT_ID6);
+                        SetFlag<HardEvent::MTE1_V>(pn ? EVENT_ID1 : EVENT_ID0);
                     }
-                    WaitFlag<HardEvent::MTE1_V>(ps ? EVENT_ID7 : EVENT_ID6);
+                    WaitFlag<HardEvent::MTE1_V>(ps ? EVENT_ID1 : EVENT_ID0);
                     Cast(ub_pv, ps ? pv_h1 : pv_h0, RoundMode::CAST_NONE, 4096);
-                    SetFlag<HardEvent::V_MTE1>(ps ? EVENT_ID7 : EVENT_ID6);
+                    SetFlag<HardEvent::V_MTE1>(ps ? EVENT_ID1 : EVENT_ID0);
                     PipeBarrier<PIPE_V>();
                     rescaleAdd16x256((__ubuf__ float*)ub_acc[sl * 4096].GetPhyAddr(),
                                      (__ubuf__ float*)ub_pv.GetPhyAddr(),
@@ -351,8 +351,8 @@ extern "C" __global__ __aicore__ void x90_verify_flat_attention16_v2(
                     PipeBarrier<PIPE_V>();
                 }
                 SetFlag<HardEvent::MTE1_FIX>(EVENT_ID5);
-                WaitFlag<HardEvent::V_MTE1>(EVENT_ID6);
-                WaitFlag<HardEvent::V_MTE1>(EVENT_ID7);
+                WaitFlag<HardEvent::V_MTE1>(EVENT_ID0);
+                WaitFlag<HardEvent::V_MTE1>(EVENT_ID1);
             }
 
             // Drain remaining flags from final page(s) before next pass

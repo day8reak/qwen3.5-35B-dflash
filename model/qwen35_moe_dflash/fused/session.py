@@ -5,9 +5,8 @@ speculative branches and recorded checkpoints receive independent copies; the
 store never lends its committed tensors to an operator. Native asynchronous
 writes must finish before recording state: clone does not synchronize DMA.
 
-Verification records one checkpoint per proposed token. It does not run a draft
-model, infer acceptances from a final state, or implement a device state bank.
-The ordinary and speculative paths call the same supplied target model.
+The tokenwise verification API records a checkpoint per proposal. The block
+API evaluates the anchor and proposals together and commits their causal prefix.
 """
 
 from __future__ import annotations
@@ -89,23 +88,29 @@ class StateStore:
             return self._state.clone()
 
     def begin(self) -> "StateTransaction":
+        generation, state = self.snapshot()
+        return StateTransaction(self, generation, state)
+
+    def snapshot(self) -> tuple[int, TargetState]:
         with self._lock:
-            return StateTransaction(self, self._generation, self._state.clone())
+            return self._generation, self._state.clone()
 
     def _check_generation(self, generation: int) -> None:
         with self._lock:
             if generation != self._generation:
                 raise RuntimeError("stale state transaction: another branch has committed")
 
-    def _commit(self, generation: int, candidate: TargetState) -> TargetState:
+    def _publish(self, generation: int, candidate: TargetState) -> None:
         with self._lock:
             self._check_generation(generation)
-            # Prepare both independent copies before publishing anything, so
-            # allocation/clone failure cannot publish a partial state tuple.
-            stored, result = candidate.clone(), candidate.clone()
-            self._state = stored
+            self._state = candidate.clone()
             self._generation += 1
-            return result
+
+    def _commit(self, generation: int, candidate: TargetState) -> TargetState:
+        # Prepare the caller's independent copy before publishing anything.
+        result = candidate.clone()
+        self._publish(generation, candidate)
+        return result
 
 
 class StateTransaction:
@@ -188,7 +193,7 @@ def _token(value: int) -> int:
     return value
 
 
-def _tokens(values: Sequence[int] | Tensor) -> list[int]:
+def _tokens(values: Sequence[int] | Tensor, *, allow_empty: bool = False) -> list[int]:
     if isinstance(values, Tensor):
         if values.dtype not in (torch.int32, torch.int64):
             raise ValueError("token tensor must have an integer dtype")
@@ -199,7 +204,7 @@ def _tokens(values: Sequence[int] | Tensor) -> list[int]:
         if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
             raise ValueError("tokens must be a sequence of integers or a [1,S] tensor")
         result = [_token(value) for value in values]
-    if not result:
+    if not result and not allow_empty:
         raise ValueError("tokens must contain at least one token; padding is not inferred")
     return result
 
@@ -228,6 +233,16 @@ def _output_metadata(output: Any, ids: Tensor, previous: TargetState) -> tuple[i
     if (output.top1 < 0).any():
         raise ValueError("model top1 contains a negative token ID")
     return int(output.top1[0, -1].item()), features[:, -1:, :].detach().clone()
+
+
+@dataclass(frozen=True)
+class BlockVerification:
+    anchor: int
+    proposals: tuple[int, ...]
+    top1: tuple[int, ...]
+    accepted: int
+    emitted: tuple[int, ...]
+    features: Tensor  # rows of the consumed anchor and accepted candidates
 
 
 class FusedTargetSession:
@@ -339,6 +354,43 @@ class FusedTargetSession:
                 branch.abort()
             raise
         return TargetVerification(self, branch, tuple(snapshots), accepted)
+
+    def verify_block(self, proposals: Sequence[int] | Tensor, *, remaining: int,
+                     eos_token_ids: Sequence[int] = ()) -> BlockVerification:
+        """Verify proposals after the already emitted next_token and commit one round.
+
+        remaining counts output slots after the anchor. A matching EOS or a
+        full output budget ends emission at the last accepted candidate.
+        """
+        if type(remaining) is not int or remaining < 1:
+            raise ValueError("remaining must be a positive output token count")
+        candidates = _tokens(proposals, allow_empty=True)
+        eos = {_token(token) for token in eos_token_ids}
+        with self._lock:
+            anchor = self.next_token
+            generation, previous = self._store.snapshot()
+            available = self.model.cache_capacity - previous.position
+            if available < 1:
+                raise ValueError("no target context capacity for the anchor")
+            candidates = candidates[:min(remaining, available - 1)]
+            for i, token in enumerate(candidates):
+                if token in eos:
+                    candidates = candidates[:i + 1]
+                    break
+            inputs = self._ids([anchor, *candidates])
+            output, predictions = self.model.verify_candidates(inputs, previous)
+            consumed = output.state.position - previous.position
+            if not 1 <= consumed <= inputs.shape[1] or len(predictions) != inputs.shape[1]:
+                raise ValueError("invalid target verification block length")
+            next_token, last_features = _output_metadata(output, inputs[:, :consumed], previous)
+            accepted = consumed - 1
+            emitted = tuple(candidates[:accepted])
+            if accepted < remaining and not (emitted and emitted[-1] in eos):
+                emitted += (next_token,)
+            result = BlockVerification(anchor, tuple(candidates), predictions, accepted, emitted, output.features)
+            self._store._publish(generation, output.state)
+            self._next_token, self._last_features = next_token, last_features
+            return result
 
 
 class TargetVerification:

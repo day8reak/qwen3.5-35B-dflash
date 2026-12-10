@@ -1,13 +1,13 @@
 """Export 3-node Draft W4 LM Head: DynamicQuant -> X90VerifyLmHead (8-core) -> StableArgMax."""
 from pathlib import Path
 from unittest.mock import patch
-import json, math
+import json, math, os
 import torch
 from torch_delegate import LiteConfig, lite_export_context
 from qwen35_moe_dflash.draft.incremental.torch_weight_export import external_weight_export
 from target_t16 import ops, register_converters
 
-R = Path('/home/zjx/.local/share/cann-x90/validation/verify40-rebuild-20261207-220323')
+PACKED = Path(os.environ.get('DFLASH_PACKED_WEIGHTS', str(Path(os.environ.get('DFLASH_WORK_DIR', '.')) / 'weights-forty-board-aligned')))
 
 class DraftW4Head(torch.nn.Module):
     def __init__(self, packed_dir: Path):
@@ -33,9 +33,9 @@ def main():
     # If 00691 is already in weights-forty-board-aligned, use it; otherwise use weights-four-layers/00691?
     # Better: check weights-forty-board-aligned/00691 first; if not yet written, pack ONLY 00691 cleanly?
     # Wait: we can also pass lm_head as FileConstant once 00691 is ready, OR pass weight+scale from weights-forty-board-aligned!
-    ba = R / 'weights-forty-board-aligned'
+    ba = PACKED
     if not (ba / '00691/weight.bin').exists():
-        raise RuntimeError('00691 not packed yet in weights-forty-board-aligned')
+        raise RuntimeError(f'00691 not packed yet in {ba}')
     model = DraftW4Head(ba).eval()
     x = torch.zeros(16, 2048, dtype=torch.float16)
     torch.utils.rename_privateuse1_backend('npu')

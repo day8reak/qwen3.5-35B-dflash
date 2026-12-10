@@ -1,0 +1,62 @@
+{
+  "Qwen3.5-35B-A3B_quant_4bit": {
+    "data_part_0000.safetensors": {
+      "bytes": 10200549864,
+      "sha256": "4d7db73f0670edb50effa694695281ca3aa5b266f493164d0c45f27c2d1a483b",
+      "tensors": 19
+    },
+    "data_part_0001.safetensors": {
+      "bytes": 10200549880,
+      "sha256": "3d0555a7929749d2f88abcb737d0b6c3a7bc566dc557d67c5e03c38b5e00c142",
+      "tensors": 19
+    },
+    "data_part_0002.safetensors": {
+      "bytes": 10709111472,
+      "sha256": "6bc44db04f3abbb1c576a8d72530b1662447837748d738fc477b917b4f027270",
+      "tensors": 37
+    },
+    "data_part_0003.safetensors": {
+      "bytes": 3307601224,
+      "sha256": "5bdc7379b47e59cde2e7e3e5aec07b8cab941035bcc6d90862f3c5efe93a8587",
+      "tensors": 867
+    },
+    "index.json": {
+      "bytes": 527831,
+      "sha256": "32bb50bc296227ead9880795e0f5852bb983f2dbfe06a3fddcc984cd44800440"
+    }
+  },
+  "cpu-base": {
+    "config.json": {
+      "bytes": 3545,
+      "sha256": "a2619dc4d764affa76f420443393196d2bda5d8cfecfc7da235ff4a05a442ace"
+    },
+    "generation_config.json": {
+      "bytes": 244,
+      "sha256": "4f25002776b741773666203dcea8f54619f177ace3ae483d311102092a4658e0"
+    },
+    "model.safetensors-00009-of-00014.safetensors": {
+      "bytes": 5255463936,
+      "sha256": "8fa6a375dd539822b19ad18ad002f8acedd4920ff770bc284cfb428a213c9f17"
+    },
+    "model.safetensors-00013-of-00014.safetensors": {
+      "bytes": 5367839544,
+      "sha256": "da8cc27a2a99eeba5674bfef03c80b3c4f08edfd839ad319a7702fcaedfd874f"
+    },
+    "model.safetensors-00014-of-00014.safetensors": {
+      "bytes": 2224764664,
+      "sha256": "d5e08a7dd670d7ef8da38e7af29cb8cdf42ecded5dfb2d9fcaf06cae79dfaa41"
+    },
+    "model.safetensors.index.json": {
+      "bytes": 179801,
+      "sha256": "9b20349af9ea4f11a0e646d34b764318b272b97a2ef0781f3bd9a070c06e56e2"
+    },
+    "tokenizer.json": {
+      "bytes": 12807982,
+      "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+    },
+    "tokenizer_config.json": {
+      "bytes": 16710,
+      "sha256": "316230d6a809701f4db5ea8f8fc862bc3a6f3229c937c174e674ff3ca0a64ac8"
+    }
+  }
+}

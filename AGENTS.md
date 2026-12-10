@@ -2,6 +2,8 @@
 
 环境、参考权重、编译产物和 HDC 回读放在仓库外。公开安装、编译和单算子上板验证见 [.skills/setup-x90-environment/SKILL.md](.skills/setup-x90-environment/SKILL.md)。
 
+下载板端资源或准备 Git 提交、推送时，遵循 [CPro 板端资源规则](.skills/keep-cpro-resources-local/SKILL.md)。禁止将板端权重、算子工程、测试集及其归档提交或推送到代码仓库。
+
 模型改动保留 Target、Draft 和 DFlash 的输入输出语义、量化约定及状态提交条件。整网结论需要对应权重版本、输入、模型产物和板端输出。涉及历史实现时，按 [模型复现说明](docs/model-reproduction.md) 核对来源和当前验证范围。
 
 正式性能取蓝区 CPro 关闭 profiling 的 `cann-local-lm` 请求，记录引擎入口、模型版本、物理块长、运行档和权重装载状态。Target 用 1,024 个有效输入 token 生成 200 个 token，报告首 token、换图时间、Decode 就绪后及含换图的吞吐。DFlash 报告实际发射的 token。自写 runner 采集算子 profiling，复核热点、融合和精度。若有阶段直接执行 NNRT，在实验明细中注明。原始 trace 按运行编号保存在本机配置的 profiling 目录。

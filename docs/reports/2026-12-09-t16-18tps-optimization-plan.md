@@ -140,10 +140,10 @@
 3. **精度回归 (`harmony-model-devset` 6Q, `eval-batch 512`)**：全部完成题目 100% 正确、无退化复读/乱码。
 
 ### 5.2 关键环境与命令备忘
-- 环境加载：`source /home/zjx/cpro-resources/handoffs/qwen35-dflash-20261207/env.sh`
-- 验证目录（宿主机）：`R=/home/zjx/.local/share/cann-x90/validation/verify40-rebuild-20261207-220323`
-- 板端目录：`BROOT=/data/local/tmp/verify40-rebuild-20261207-220323`
-- Prompt 文件：`/data/local/tmp/dflash_20261130T094947Z_19889_4a3151/engine/input1024.bin`
+- 环境加载：`source "$CANN_ENV_SH"`（激活 CANN 9.3.0 与环境变量）
+- 验证目录（宿主机）：`R="$DFLASH_WORK_DIR"`
+- 板端目录：`BROOT="$DFLASH_BOARD_ROOT"`
+- Prompt 文件：`"$BROOT/input1024.bin"`
 - OHOS 链接规则：链接 `-lneural_network_core -ldl -lm -lpthread`（勿用 `-lneural_network_runtime`），并在 `main()` 开头 `dlopen("/system/lib64/ndk/libhiai_foundation.so", RTLD_NOW|RTLD_LOCAL)`。
 - 基准运行必备环境变量：
   ```bash

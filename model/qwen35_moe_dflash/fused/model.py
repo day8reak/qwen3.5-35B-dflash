@@ -33,6 +33,16 @@ class FusedTargetOutput:
     logits: Tensor | None = None
 
 
+@dataclass(frozen=True)
+class _GdnBlock:
+    padded_conv: Tensor
+    query: Tensor
+    key: Tensor
+    value: Tensor
+    decay: Tensor
+    beta: Tensor
+
+
 def _configuration(config: Mapping, feature_layers: tuple[int, ...]) -> dict:
     c = deepcopy(dict(config.get("text_config", config)))
     positive = (
@@ -224,7 +234,13 @@ class FusedTargetModel(nn.Module):
             return (normalized * F.silu(z.float())).to(core.dtype)
         return self._norm(core, prefix, zero_centered=False) * F.silu(z)
 
-    def _gdn(self, x, prefix, cache):
+    def _delta_rule(self, q, k, v, g, beta, initial, length):
+        valid = torch.tensor([length], dtype=torch.int16, device=self.device)
+        return self.ops.chunk_gated_delta_rule(
+            q, k, v, g, beta, initial, valid,
+            chunk_size=1 if q.shape[1] == 1 else 64, use_qk_l2norm_in_kernel=True)
+
+    def _gdn(self, x, prefix, cache, gdn_blocks=None):
         c, s = self.config, x.shape[1]
         kh, vh = c["linear_num_key_heads"], c["linear_num_value_heads"]
         kd, vd, ksize = c["linear_key_head_dim"], c["linear_value_head_dim"], c["linear_conv_kernel_dim"]
@@ -235,6 +251,8 @@ class FusedTargetModel(nn.Module):
         self._tensor(padded, (1, kw * 2 + vw, s + ksize - 1), "conv_state_update padded")
         # Freeze state before another layer/operator can reuse a backend buffer.
         conv = conv.detach().clone()
+        if gdn_blocks is not None:
+            padded_history = padded.detach().clone()
         mixed = self.ops.causal_conv1d(padded, self.weight(prefix + ".conv1d.weight"))
         mixed = F.silu(self._tensor(mixed, projected.shape, "causal_conv1d"))
         q, k, v = mixed.split((kw, kw, vw), dim=-1)
@@ -251,10 +269,9 @@ class FusedTargetModel(nn.Module):
         else:
             a = a + self.weight(prefix + ".dt_bias")
             g = -torch.exp(self.weight(prefix + ".A_log")) * F.softplus(a)
-        valid = torch.tensor([s], dtype=torch.int16, device=self.device)
-        core, recurrent = self.ops.chunk_gated_delta_rule(
-            q, k, v, g, beta, cache.recurrent, valid,
-            chunk_size=1 if s == 1 else 64, use_qk_l2norm_in_kernel=True)
+        if gdn_blocks is not None:
+            gdn_blocks.append(_GdnBlock(padded_history, q, k, v, g, beta))
+        core, recurrent = self._delta_rule(q, k, v, g, beta, cache.recurrent, s)
         self._tensor(core, (1, s, vh, vd), "ChunkGatedDeltaRule core")
         self._tensor(recurrent, (1, vh, kd, vd), "ChunkGatedDeltaRule state", self.recurrent_dtype)
         recurrent = recurrent.detach().clone()
@@ -336,6 +353,9 @@ class FusedTargetModel(nn.Module):
     @torch.inference_mode()
     def forward(self, input_ids: Tensor, state: TargetState | None = None, *,
                 return_logits: bool = False, output_pos=None) -> FusedTargetOutput:
+        return self._forward_ids(input_ids, state, output_pos, return_logits)
+
+    def _forward_ids(self, input_ids, state, output_pos, return_logits, gdn_blocks=None):
         if (not isinstance(input_ids, Tensor) or input_ids.ndim != 2 or input_ids.shape[0] != 1
                 or input_ids.dtype not in (torch.int32, torch.int64) or input_ids.device != self.device):
             raise ValueError("input_ids must be int32/int64 [1,S] on the weight device")
@@ -345,7 +365,43 @@ class FusedTargetModel(nn.Module):
             raise ValueError("input token is outside the vocabulary")
         hidden = (self.quantization.embedding(input_ids) if self.quantization is not None else
                   F.embedding(input_ids.long(), self.weight("target.embed_tokens.weight")))
-        return self._forward_hidden(hidden, state, positions, return_logits)
+        # A single anchor always commits in full, so no replay tensors are needed.
+        return self._forward_hidden(hidden, state, positions, return_logits, gdn_blocks if s > 1 else None)
+
+    @torch.inference_mode()
+    def verify_candidates(self, input_ids: Tensor, state: TargetState) -> tuple[FusedTargetOutput, tuple[int, ...]]:
+        """Evaluate [anchor, *draft] once. Return the consumed prefix and all row predictions."""
+        gdn_blocks = []
+        block = self._forward_ids(input_ids, state, None, False, gdn_blocks)
+        predictions = tuple(block.top1[0].tolist())
+        # Row i predicts input i+1. The anchor itself is always consumed.
+        consumed = 1
+        for expected, proposed in zip(predictions, input_ids[0, 1:].tolist()):
+            if expected != proposed:
+                break
+            consumed += 1
+        if consumed == len(predictions):
+            return block, predictions
+
+        position = state.position + consumed
+        layers = []
+        linear_blocks = iter(gdn_blocks)
+        for base, end in zip(state.layers, block.state.layers):
+            if end.key is not None:
+                layers.append(LayerState(key=end.key[:, :, :position].clone(),
+                                         value=end.value[:, :, :position].clone()))
+                continue
+            # Reuse the causal projections from Verify; rerun only the delta
+            # rule from the round's initial recurrent state up to the cutoff.
+            saved = next(linear_blocks)
+            _, recurrent = self._delta_rule(saved.query, saved.key, saved.value, saved.decay,
+                                            saved.beta, base.recurrent.clone(), consumed)
+            self._tensor(recurrent, base.recurrent.shape, "prefix recurrent state", self.recurrent_dtype)
+            history = saved.padded_conv[..., consumed:consumed + base.conv.shape[-1]]
+            layers.append(LayerState(conv=history.clone(), recurrent=recurrent.clone()))
+        committed = FusedTargetOutput(block.top1[:, :consumed].clone(), block.features[:, :consumed].clone(),
+                                      TargetState(position, tuple(layers)))
+        return committed, predictions
 
     @torch.inference_mode()
     def forward_embeddings(self, inputs_embeds: Tensor, state: TargetState | None = None, *,
@@ -383,7 +439,7 @@ class FusedTargetModel(nn.Module):
             raise ValueError("dequantized inputs_embeds must remain finite in the target residual dtype")
         return self._forward_hidden(hidden, state, positions, return_logits)
 
-    def _forward_hidden(self, hidden, state, output_positions, return_logits):
+    def _forward_hidden(self, hidden, state, output_positions, return_logits, gdn_blocks=None):
         s = hidden.shape[1]
         state = self.initial_state() if state is None else state
         self._validate_state(state)
@@ -396,7 +452,7 @@ class FusedTargetModel(nn.Module):
         for index, kind in enumerate(self.config["layer_types"]):
             p = f"target.layers.{index}"
             normed = self._norm(hidden, p + ".input_layernorm")
-            mixed, new_state = (self._gdn(normed, p + ".linear_attn", working.layers[index])
+            mixed, new_state = (self._gdn(normed, p + ".linear_attn", working.layers[index], gdn_blocks)
                                 if kind == "linear_attention" else
                                 self._attention(normed, p + ".self_attn", working.layers[index], working.position))
             hidden = hidden + mixed

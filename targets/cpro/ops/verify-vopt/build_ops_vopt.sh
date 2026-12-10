@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -eo pipefail
 r=$(cd -- "$(dirname -- "$0")" && pwd)/ops-vopt
-source /home/zjx/.local/share/cann-x90/9.3.0/activate.sh > "$r/activate.log" 2>&1
+if [ -n "${CANN_ACTIVATE_SH:-}" ] && [ -f "$CANN_ACTIVATE_SH" ]; then
+  source "$CANN_ACTIVATE_SH" > "$r/activate.log" 2>&1
+elif [ -z "${ASCEND_HOME_PATH:-}" ]; then
+  echo "ERROR: Please activate CANN 9.3.0 (ASCEND_HOME_PATH) or set CANN_ACTIVATE_SH" >&2
+  exit 1
+fi
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TE_PARALLEL_COMPILER=1 MAX_COMPILE_CORE_NUMBER=1
 rm -rf "$r/build" "$r/project/build_out" "$r/overlay/verify40vopt"
 cmake -S "$r/project" -B "$r/build" --preset=default \

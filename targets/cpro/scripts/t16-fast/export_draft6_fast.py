@@ -150,7 +150,11 @@ class DraftFast6(nn.Module):
         return (hidden, *caches_out)
 
 def main():
-    ckpt = Path('/home/zjx/cpro-resources/weights/Qwen3.5-35B-A3B-DFlash')
+    import os
+    ckpt_str = os.environ.get('QWEN35_DRAFT_CKPT', '')
+    if not ckpt_str:
+        raise SystemExit('Please set QWEN35_DRAFT_CKPT to the Qwen3.5-35B-A3B-DFlash checkpoint directory.')
+    ckpt = Path(ckpt_str)
     model = DraftFast6(ckpt).eval().requires_grad_(False)
     inputs = [
         torch.zeros(1, 16, 16384, dtype=torch.float16),
@@ -164,7 +168,7 @@ def main():
         torch.full((1,), 16, dtype=torch.int32),
     ]
     for _ in range(12):
-        inputs.append(torch.zeros(1, 1280, 8, 128, dtype=torch.float16))
+        inputs.append(torch.zeros(1, 2048, 8, 128, dtype=torch.float16))
 
     torch.utils.rename_privateuse1_backend("npu")
     torch.utils.generate_methods_for_privateuse1_backend(

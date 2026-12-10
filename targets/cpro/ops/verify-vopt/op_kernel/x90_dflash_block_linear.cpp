@@ -161,7 +161,7 @@ class PipelinedBlockProjWide {
 
         // Wait for previous chunk's MTE3 writes to accL1 before reading accL1 (if !isFirst)
         if (!isFirst) {
-            WaitFlag<HardEvent::MTE3_MTE1>(EVENT_ID6);
+            WaitFlag<HardEvent::MTE3_MTE1>(EVENT_ID4);
         }
         WaitFlag<HardEvent::FIX_MTE1>(evRel);
 
@@ -180,7 +180,7 @@ class PipelinedBlockProjWide {
             // Prefetch row + 1 while Vector processes row!
             if (row + 1 < M) {
                 if (row >= 1) WaitFlag<HardEvent::V_MTE1>(evMVN);
-                if (!isFirst && !isLast && row >= 1) WaitFlag<HardEvent::MTE3_MTE1>(rn ? EVENT_ID7 : EVENT_ID6);
+                if (!isFirst && !isLast && row >= 1) WaitFlag<HardEvent::MTE3_MTE1>(rn ? EVENT_ID5 : EVENT_ID4);
                 DataCopy(dotsBase[rn * DotsStride], relCur[(row + 1) * W], dotCopy);
                 if (!isFirst) DataCopy(accBase[rn * W], accL1[(row + 1) * W], W);
                 SetFlag<HardEvent::MTE1_V>(evMVN);
@@ -246,7 +246,7 @@ class PipelinedBlockProjWide {
                 WaitFlag<HardEvent::V_MTE3>(evO);
                 DataCopy(accL1[row * W], accBase[rs * W], W);
                 SetFlag<HardEvent::MTE3_V>(evO);
-                SetFlag<HardEvent::MTE3_MTE1>(rs ? EVENT_ID7 : EVENT_ID6);
+                SetFlag<HardEvent::MTE3_MTE1>(rs ? EVENT_ID5 : EVENT_ID4);
             } else {
                 // Final K-chunk: load prev accRow[rs] + add 4 groups * tokenScale -> Cast FP16 -> GM y!
                 __VEC_SCOPE__ {
@@ -284,11 +284,11 @@ class PipelinedBlockProjWide {
         WaitFlag<HardEvent::MTE3_V>(EVENT_ID0);
         WaitFlag<HardEvent::MTE3_V>(EVENT_ID1);
         if (!isFirst && !isLast) {
-            WaitFlag<HardEvent::MTE3_MTE1>(EVENT_ID6);
-            WaitFlag<HardEvent::MTE3_MTE1>(EVENT_ID7);
+            WaitFlag<HardEvent::MTE3_MTE1>(EVENT_ID4);
+            WaitFlag<HardEvent::MTE3_MTE1>(EVENT_ID5);
         }
         if (!isLast) {
-            SetFlag<HardEvent::MTE3_MTE1>(EVENT_ID6);
+            SetFlag<HardEvent::MTE3_MTE1>(EVENT_ID4);
         }
     }
 

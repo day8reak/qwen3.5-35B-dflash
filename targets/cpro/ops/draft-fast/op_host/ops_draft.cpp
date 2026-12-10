@@ -27,11 +27,11 @@ bool get2d(const gert::Shape& s, uint32_t& r, uint32_t& c) {
 }
 
 ge::graphStatus infer_cw(gert::InferShapeContext* c) {
-    if (!eq(c->GetInputShape(0), {1,1280,8,128}) || !eq(c->GetInputShape(1), {1,1280,8,128}) ||
+    if (!eq(c->GetInputShape(0), {1,2048,8,128}) || !eq(c->GetInputShape(1), {1,2048,8,128}) ||
         !eq(c->GetInputShape(2), {1,16,8,128}) || !eq(c->GetInputShape(3), {1,16,8,128}) ||
         !eq(c->GetInputShape(4), {1}) || !eq(c->GetInputShape(5), {1})) return ge::GRAPH_FAILED;
-    put(c->GetOutputShape(0), {1,1280,8,128});
-    put(c->GetOutputShape(1), {1,1280,8,128});
+    put(c->GetOutputShape(0), {1,2048,8,128});
+    put(c->GetOutputShape(1), {1,2048,8,128});
     return ge::GRAPH_SUCCESS;
 }
 ge::graphStatus dtype_cw(gert::InferDataTypeContext* c) {
@@ -44,8 +44,8 @@ ge::graphStatus tile_cw(gert::TilingContext* c) {
 }
 
 ge::graphStatus infer_att(gert::InferShapeContext* c) {
-    if (!eq(c->GetInputShape(0), {1,16,32,128}) || !eq(c->GetInputShape(1), {1,1280,8,128}) ||
-        !eq(c->GetInputShape(2), {1,1280,8,128}) || !eq(c->GetInputShape(3), {1,16,8,128}) ||
+    if (!eq(c->GetInputShape(0), {1,16,32,128}) || !eq(c->GetInputShape(1), {1,2048,8,128}) ||
+        !eq(c->GetInputShape(2), {1,2048,8,128}) || !eq(c->GetInputShape(3), {1,16,8,128}) ||
         !eq(c->GetInputShape(4), {1,16,8,128}) || !eq(c->GetInputShape(5), {1}) ||
         !eq(c->GetInputShape(6), {1})) return ge::GRAPH_FAILED;
     put(c->GetOutputShape(0), {1,16,32,128});

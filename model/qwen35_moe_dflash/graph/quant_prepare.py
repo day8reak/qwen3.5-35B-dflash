@@ -41,10 +41,10 @@ def _locked_target(root):
 
 def _source_hash(reader, spec):
     path, offset, count, dtype = reader.tensor(spec["source_tensor"], spec["shape"])
-    if dtype != "BF16":
-        raise ValueError("target checkpoint must contain the locked BF16 source weights")
+    if dtype != spec["source_expected_dtype"]:
+        raise ValueError(f"{spec['key']}: expected locked {spec['source_expected_dtype']} source, got {dtype}")
     digest = hashlib.sha256()
-    remaining = count * 2
+    remaining = count * (4 if dtype == "F32" else 2)
     with path.open("rb") as stream:
         stream.seek(offset)
         while remaining:
@@ -115,12 +115,12 @@ def prepare_target_weights(target_weights, output_dir, *, resume=None, progress=
     snapshots = {}
     for spec in plan["tensors"]:
         path, _, _, dtype = reader.tensor(spec["source_tensor"], spec["shape"])
-        if dtype != "BF16":
-            raise ValueError(f"{spec['key']}: expected original BF16 source")
+        if dtype != spec["source_expected_dtype"]:
+            raise ValueError(f"{spec['key']}: expected original {spec['source_expected_dtype']} source, got {dtype}")
         snapshots[path] = _stat(path)
     contract = {"artifact_kind": "qwen35-portable-quant-weights", "schema_version": 1,
                 "source": source, "plan": plan,
-                "arithmetic": {"source": "cast BF16 to FP16 before quantization",
+                "arithmetic": {"source": "cast BF16 matrices and retained FP32 GDN parameters to FP16",
                                "statistics": "FP32", "rounding": "ties-to-even",
                                "weight_group_size": 256, "zero_group_scale": 1.0,
                                "norm_policy": "Original HF norm weights; no extra folding"}}
@@ -159,7 +159,7 @@ def prepare_target_weights(target_weights, output_dir, *, resume=None, progress=
                 elif spec["kind"] == "embedding_int8":
                     converted = write_embedding_int8(*args, scales)
                 elif spec["kind"] == "float16":
-                    converted = write_fp16(*args)
+                    converted = write_fp16(*args, require_bf16=spec["source_expected_dtype"] == "BF16")
                 else:
                     raise ValueError("unsupported weight plan role")
                 for field in ("weights", "scales"):

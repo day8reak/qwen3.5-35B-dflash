@@ -2,7 +2,7 @@
 using namespace AscendC;
 
 namespace {
-constexpr uint32_t CAP = 1280;
+constexpr uint32_t CAP = 2048;
 constexpr uint32_t ROW_ELEMS = 1024;
 constexpr uint32_t CHUNK_ROWS = 30;
 

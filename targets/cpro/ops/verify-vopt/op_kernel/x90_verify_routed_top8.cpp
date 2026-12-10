@@ -103,12 +103,12 @@ class RoutedBlockPipelined {
 
         // 2. Load lhs[slot] -> L0A (wait for previous batch's Cube to finish reading L0A)
         if (bIdx >= 1) {
-            WaitFlag<HardEvent::M_MTE1>(EVENT_ID2);
+            WaitFlag<HardEvent::M_MTE1>(EVENT_ID4);
         }
         WaitFlag<HardEvent::MTE2_MTE1>(evLhs);
         LoadData(ca, lhsCur, {0, static_cast<uint8_t>(K / 32), 1, 0, 0, false, 0});
         SetFlag<HardEvent::MTE1_MTE2>(evLhs);
-        SetFlag<HardEvent::MTE1_M>(EVENT_ID2);
+        SetFlag<HardEvent::MTE1_M>(EVENT_ID4);
 
         // 3. Non-stop 2x32KB L0B + 2x64KB L0C Cube pipeline into relay[slot]
         constexpr uint32_t BStride = 32768;
@@ -121,7 +121,7 @@ class RoutedBlockPipelined {
         if (bIdx >= 2) {
             WaitFlag<HardEvent::MTE1_FIX>(evRel);
         }
-        WaitFlag<HardEvent::MTE1_M>(EVENT_ID2);
+        WaitFlag<HardEvent::MTE1_M>(EVENT_ID4);
 
         for (uint32_t s = 0; s < TotalSteps; ++s) {
             const uint32_t bCur = s & 1;
@@ -171,7 +171,7 @@ class RoutedBlockPipelined {
                 SetFlag<HardEvent::FIX_M>(cSlot ? EVENT_ID1 : EVENT_ID0);
             }
         }
-        SetFlag<HardEvent::M_MTE1>(EVENT_ID2);
+        SetFlag<HardEvent::M_MTE1>(EVENT_ID4);
         WaitFlag<HardEvent::M_MTE2>(EVENT_ID0);
         WaitFlag<HardEvent::M_MTE2>(EVENT_ID1);
         WaitFlag<HardEvent::FIX_M>(EVENT_ID0);
@@ -316,7 +316,7 @@ public:
             hasNext = nextBatch(heads, links, bNxt);
         }
         const uint32_t nBatches = bi + 1;
-        WaitFlag<HardEvent::M_MTE1>(EVENT_ID2);
+        WaitFlag<HardEvent::M_MTE1>(EVENT_ID4);
         WaitFlag<HardEvent::V_MTE1>(EVENT_ID3);
         const uint32_t last = (nBatches - 1) & 1;
         WaitFlag<HardEvent::MTE1_MTE2>(last ? EVENT_ID1 : EVENT_ID0);

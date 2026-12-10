@@ -167,7 +167,7 @@ extern "C" __global__ __aicore__ void x90_draft_inc_attention(
     int32_t ctx_len = ub_meta.GetValue(0);
     int32_t causal  = ub_meta.GetValue(8);
     if (ctx_len < 0) ctx_len = 0;
-    if (ctx_len > 1280) ctx_len = 1280;
+    if (ctx_len > 2048) ctx_len = 2048;
     const uint32_t ctx_tiles = (static_cast<uint32_t>(ctx_len) + TILE - 1u) / TILE;
 
     // Prebuild causal noise mask [16, 32] once in UB (only used on final noise tile if causal != 0)

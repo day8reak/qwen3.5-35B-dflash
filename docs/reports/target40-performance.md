@@ -63,6 +63,7 @@ MoE 另试了 W4A8 通道 scale 的紧凑布局。第 0 层真实首块、末块
 
 | DFlash 引擎版本 | 1K 首 token | 首末 token 间实发 | 精度和内存 |
 | --- | ---: | ---: | --- |
+| **6-OMC 单图 40L T64 Prefill + 单图 40L T16 Verify (`vopt5d` + `draft6-fast-v4`)** | **3.426–3.513 s** | **20.87–21.10 tok/s**（含 Prime 17.23–17.54 tok/s；换图 8.53–9.76 s 单列） | 官方未修改 `cann-local-lm` (`perf=EXTREME_HIGH, band=UNSET, setmode 600`)。两轮 **200/200** 及对旧 21-OMC **200/200** 逐位一致；170 题 `harmony-model-devset` 官方评分 **99.4 / 100.0**（8/9 场景 100 分，170/170 EOS）。[交付与复现说明](../DFLASH_DELIVERY.md) |
 | **路由版 Prefill + 串行前缀校验** | **5.864 s** | **3.729 tok/s** | 与同图严格贪心比对，200/200 个 ID 相同，80/80 份最终状态逐字节相同。内存回放的最低可用内存为 2.26 GiB |
 
 **当前默认 Prefill** 在四组配对中均缩短首字，平均节省 328 ms。算术和阅读题分别答对“14 元”和“蓝”，长题自然结束，935 个 token 和文本与上一默认版完全相同，仍遗漏拒绝时保留已接受前缀的细节。独立内存复测启动时整板可用 24.68 GiB，Prefill、换图和 Decode 最低可用 5.49、5.70、6.29 GiB。引擎继续使用原 T1 图。[引擎与内存](target40-ordered-window-quant.json)
@@ -309,6 +310,7 @@ V14 单独改变路由舍入只匹配 25/81 项。仅切换 L1 注意力的 V16 
 | 提案、验证与回滚 | 新增引擎入口 `GenerateDFlashTokens`，保留八层特征，按实际接受前缀提交卷积、递归和 KV 状态。原生遇到首个不匹配即结束本轮，引擎按剩余预算限制提案数。48 轮实测原生提出/接受 **720/152，4.87 tok/s**，引擎 **688/151，1.34 tok/s**。各自 200 个 ID 与严格自回归相同，最后 80 份状态逐位一致。 |
 | 首次不匹配停止串行校验 | 新增可选引擎接口。在相同 Prefill、提案与路由下，48 轮接受 151/688 个候选，Target 从 736 行减至 199 行，实际发射 **1.489 → 3.781 tok/s**。两版均与严格贪心的 200 个 ID、80 份最终状态一致。 |
 | 引擎路由版 Prefill 接六层 Draft | 十段 Prefill 和词表头使用引擎 ForwardRaw，Draft 和 T1 校验使用原生设备适配器。首 token **5.864 s**，实际发射 **3.729 tok/s**，47 轮接受 152/653，实际校验 199 行。独立内存回放最低可用 **2.26 GiB**，进程峰值 RSS **1,072 MiB**。200 个 ID 和 80 份最终状态均与同图严格贪心一致。[测量摘要](dflash-engine-verified-prefix.json) |
+| **6-OMC 单图 40L T64 Prefill + 单图 40L T16 Verify (`vopt5d` + `draft6-fast-v4`)** | 基于 CANN 9.3.0 源码补丁（`ge-9.3-mobile-fileconstant.patch`）将 40L T64 Prefill（16.15 GiB）与 40L T16 Verify（17.33 GiB，`embed16+40L+head16`，裁剪 30 个无用 GDN `v` 与 `top1` 压至 180 输出 ≤ NNRt 200 上限）各合并为 1 张单图；配合 `vopt5d`（修正 `X90QLinearSmallFp32Token` GM→L1→L0B 搬运与禁止事件号）、`draft6-fast-v4`（`CAP=2048` 修正 `custom_matmul` WAR 竞争）、2× `commit_gdn20` + 4 线程 CPU KV/Conv 并行提交，全程通过官方未修改 `cann-local-lm` 运行。蓝区 CPro 关闭 profiling (`setmode 600`) 两轮实测：首字 **3.426 / 3.513 s**（40L Prefill 单 chunk **200.34 / 213.93 ms**），40L T16 Verify **168.97 / 168.62 ms**（单图前向 **140.46 / 141.21 ms** + `commit_gdn20` 26.1–27.2 ms），6L Draft **38.90 / 36.94 ms**，纯 DFlash 发射 **20.87 / 21.10 tok/s**（含 Prime **17.23 / 17.54 tok/s**，换图 8.53 / 9.76 s 单列），46 轮接受 153/673（均值 3.326）。两轮间 **200/200** 及与 21-OMC 基线 **200/200** 逐位一致；同精度轨在 `harmony-model-devset` 170 道纯文本题官方评测 **99.4 / 100.0**（170/170 EOS，8/9 场景 100 分，全量平均 25.73 tok/s）。[交付与复现说明](../DFLASH_DELIVERY.md) |
 
 DFlash 自写 runner 在一次完整请求中采集 Prefill **33,924** 次和 Decode **462,902** 次算子调用。46 轮实际运行 Draft，第 47 轮仅补最后 1 个 token。六层 Draft 主图累计设备时间 **6.483 s**，Draft 词表矩阵乘 **3.431 s**，十个 Target 校验段共 **12.885 s**，另有 Target 词表头 **1.087 s**。设备累计时间与上表引擎实发时间分别测量。[完整调用次数及设备时间](dflash-engine-verified-prefix.json)
 

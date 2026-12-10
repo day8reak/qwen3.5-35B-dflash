@@ -399,8 +399,8 @@ extern "C" __global__ __aicore__ void x90_chunk16_predict_ranks(
             SetFlag<HardEvent::MTE2_V>(EVENT_ID6);
 
             // Wait for previous vh's Vector ops (which read cum/decay/b) before Scalar overwrites them!
-            SetFlag<HardEvent::V_S>(EVENT_ID7);
-            WaitFlag<HardEvent::V_S>(EVENT_ID7);
+            SetFlag<HardEvent::V_S>(EVENT_ID5);
+            WaitFlag<HardEvent::V_S>(EVENT_ID5);
             // Gather 16-element cum/decay/beta for this vh from precomputed tables
             for (uint16_t row = 0; row < T; ++row) {
                 cum.SetValue(row, cumAll.GetValue(row * HV + vh));
