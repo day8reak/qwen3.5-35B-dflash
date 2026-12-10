@@ -12,7 +12,27 @@ All numbers below were measured on real KirinX90 silicon (`3QC0124C11000849`, po
 | `4l-step4-gdr-router` | `X90FloatGateGdr::ProcessFast64()` (2-vhead shared Q/K + 4-row-blocked FP32 `(I+L)^{-1}` + fused state update) + vectorized `X90MainRouter` (`keysT[10,64]`, `Reg::Scatter`) | 457.0 | 147 | 419.00 | 3,702.6 |
 | `4l-step5b-piped-moe` | Tile-pipelined `X90ExpertUpQuant` & `X90RoutedGmmFp32` (`HardEvent::M_MTE1(4,5)`, base `LocalTensor`, packed `uint32_t` tiles) + single-`LocalMemBar` `X90ExpertSumResidual` | 450.9 | 147 | 395.15 | 3,465.4 |
 | `4l-step6-fusions` | `X90RmsNormQuant` + `X90RmsNormQuantGate` + `X90MoeInputProjections` (fused SwiGLU+Quant) + `X90ExpertSumGatedResidual` + fused `X90WindowSoftmax` | 444.0 | **107** | **385.28** | **3,362.9** |
-| **`cand40-v2` (Full 40L, Stock `cann-local-lm`)** | Full 40-layer production OMC (`1,007` tasks/chunk, `17.40 GiB` weight, source-patched GE `libge_common_base.so`, `fc_ok=1266/1266, raw_var=0`) | — | **1,007** (40L) | **2,972.26** (40L) | **3,188.7 ms median** (`3,098.4 / 3,188.7 / 3,231.1 ms` unprofiled) |
+| **`cand40-v2` (Full 40L T64, Stock `cann-local-lm`)** | Full 40-layer production OMC (`1,007` tasks/chunk, `17.40 GiB` weight, source-patched GE `libge_common_base.so`, `fc_ok=1266/1266, raw_var=0`) | — | **1,007** (40L) | **2,972.26** (40L) | **3,188.7 ms median** (`3,098.4 / 3,188.7 / 3,231.1 ms` unprofiled) |
+| **`cand40-t64-v3` (Full 40L T64, Optimized)** | `X90AddRmsNormQuantGate`, `X90GdnGateQuant`, `X90MergeGqaGateQuant`, GDR L1-resident multi-chunk, QLinear `MulAddDst`, `853` tasks/chunk | — | **853** (40L) | **2,871.11** (40L) | **3,052.3 ms median** (`3,106.3 / 3,049.4 / 3,052.3 ms` unprofiled, `4.00×` vs R2) |
+| **`cand40-t128` (Full 40L T128, 8 chunks)** | Multi-width T64/T128/T256 generalization + Multi-Tile MoE L0B reuse (`batch<=30` Up / `<=32` Down) + `X90MainRouter` `TransDataTo5HD`+`Min/Max`+`Gather` + full-width `QLinear` + GDR sync fixes | — | **853** (40L) | **2,254.39** (40L) | **2,376.2 ms median** (`2,376.2 / 2,346.8 / 2,382.6 ms` unprofiled, `5.13×` vs R2) |
+| **`cand40-t256` (Full 40L T256, 4 chunks)** | Same unified 23-op multi-width codebase (`17.34 GiB` shared weight, `fc_ok=1158/1158, raw_var=0`), bit-exact vs T64 & T128 | — | **853** (40L) | **1,885.56** (40L) | **1,946.0 ms median** (`1,938.3 / 1,945.9 / 1,951.6 ms` unprofiled, **`6.27×`** vs R2) |
+
+### Full 40-Layer Multi-Width Real-Board Verification (`cand40-t64-v3`, `cand40-t128`, `cand40-t256`, Power Mode `600`, Profiling OFF)
+- **Headline 1,024-Token Prefill Scaling (Same Unified 23-Op Source & Identical `17.34 GiB` Weight Sidecar)**:
+  - **R2 Stock T64**: `12,195.4 ms` (`12.20 s`)
+  - **Optimized T64 (`cand40-t64-v3`, 16 chunks)**: median **`3,052.3 ms`** (`2,871.11 ms` device; MoE `60.8%` at physical LPDDR ceiling)
+  - **Chunked T128 (`cand40-t128`, 8 chunks)**: median **`2,376.2 ms`** (`2,254.39 ms` device; `1.28×` faster than T64, `5.13×` vs R2; `min_MemAvailable = 6.61 GiB`)
+  - **Chunked T256 (`cand40-t256`, 4 chunks)**: median **`1,946.0 ms`** (`1,885.56 ms` device; `1.57×` faster than T64, **`6.27×`** vs R2; `min_MemAvailable = 6.48 GiB`)
+- **Cross-Width Bit-Exactness & Zero-Randomness Determinism (40L & 4L)**:
+  - **4L Stress Gate**: `39/39` consecutive runs across T64/T128/T256 (`5×` 1024-token + `5×` `pad65 p1` + `3×` `pad65 p33` each) -> **100% bit-exact** (`eq=True, max_abs=0`) on full `logits.f32` + all 8 states, and cross-width `T64 == T128 == T256` bit-exact.
+  - **40L Verification**: All 3 widths produce **200/200 identical greedy decode tokens** (`first_token = 248068`, deterministic across 3 passes, `DECODE_TOKENS_PER_SEC = 11.7–12.25 tok/s`), **3× repeat `pad65` bit-exact FP32 logits** (`eq=True, max_abs=0`), **`pad1 vs pad33` bit-equal**, **`T64 == T128 == T256` bit-equal on all 4 × 248,320 FP32 logits**, and **`4/4` top1 matches vs R2** (`cos = 0.9950–0.9962`).
+- **40L T256 Real-Board `.prof` Top Ops (`1,885.56 ms` across 4 chunks / 3,412 tasks)**:
+  - `x90expertupquant` (`160` calls): `663.26 ms` (`35.18%`, down `-542.6 ms` from T64's `1,205.82 ms`)
+  - `x90qlinearfp32token` (`440` calls): `263.22 ms` (`13.96%`, down `-34.3 ms` from T64's `297.54 ms`)
+  - `x90routedgmmfp32` (`160` calls): `251.22 ms` (`13.32%`, down `-287.7 ms` from T64's `538.88 ms`)
+  - `x90floatgategdr` (`120` calls): `180.11 ms` (`9.55%`)
+  - `x90mainrouter` (`160` calls): `100.75 ms` (`5.34%`, down `-18.4 ms` from T64's `119.11 ms`)
+  - `x90prefillgdnqkv` (`120` calls): `66.84 ms` | `x90gdngatequant` (`120` calls): `61.06 ms` | `x90exactlmhead` (`4` calls): `14.46 ms` (down `-43.1 ms` from T64's `57.57 ms`)
 
 ### Full 40-Layer Real-Board Verification (`cand40-v2`, Power Mode `600`, Profiling OFF)
 - **Baseline Comparison**:
@@ -72,7 +92,27 @@ All numbers below were measured on real KirinX90 silicon (`3QC0124C11000849`, po
 7. **`X90ExpertSumResidual` (`40.0 ms → 29.5 ms`, `-10.5 ms`, `1.35×`, bit-exact)**:
    - Split the 16-column loop into a routed-sum store pass, ONE single `LocalMemBar<VEC_STORE, VEC_LOAD>()` per row (down from 16), and a full-width 128-lane FP16 `shared + residual` add pass.
 
-## 3. Proven Negative Results (Do NOT Repeat)
+8. **Multi-Tile MoE L0B Weight Reuse (`X90ExpertUpQuant` & `X90RoutedGmmFp32` on T128/T256, `-182 ms` on 4L Proj40 / `-830 ms` combined T64→T256, bit-exact)**:
+   - Encode `valid ∈ [1..32]` as `(valid - 1)` in the existing 5-bit `packTile` field.
+   - `runPipelinedUp` (`relayRows = 30`, `lhs 64 KiB + relay 960 KiB = 1024 KiB` exact L1): pack experts in batches up to `30` (`rem <= 30 ? rem : (rem <= 32 ? 16 : 30)`). When `curr.valid > 16`, load `m0=16` into `ca[0]` and `m1=valid-16` into `ca[1]`, load each `32 KiB` weight slice into `cb[bSlot]` ONCE for both `cc[0]` and `cc[1]`, and flush `codesDst` at `r==15` and `r==valid-1` (`-16.6%` CAModel cycles, `-105.5 ms` real silicon on 4L T256).
+   - `runPipelinedDown`: pack experts in batches up to `32`; existing `512 KiB` `relay` holds all `32` rows × `2` panels × `2` groups simultaneously. Execute panel-first (Panel 0 Cube → Panel 1 Cube overlapped with Panel 0 Vector → Panel 1 Vector overlapped with next tile prefetch), cutting DDR weight reads in half for `17..32`-token experts (`-30.3%` CAModel cycles, `-76.4 ms` real silicon on 4L T256).
+
+9. **`X90MainRouter` Zero-Scratch `TransDataTo5HD` + 9-Register `Min/Max` + `Gather` (bit-exact)**:
+   - Replace scalar/scatter `RowKeysBatch` with 4 hardware `TransDataTo5HD<half>` calls (`64×256 → 256×64`, 0 B scratch stack), a clean non-aliasing 9-register `Reg::Max`/`Reg::Min` insertion network (`lo0/hi0/lo1/hi1`, 18/32 vector regs, zero spills), and 2-instruction `Gather` output transpose (keeping exact scalar fallback only for rows failing rounding-margin/tie checks).
+
+## 3. Proven Negative Results & Real-Silicon Pitfalls (Do NOT Repeat)
+
+6. **Broken `VST ..., A_reg, #5` Codegen in `VLOOPV2` (`DIST_FIRST_ELEMENT_B32` + Indexed Pointer)**:
+   - Avoid indexed `DIST_FIRST_ELEMENT_B32` stores inside vector loops where `ccec` emits `VST` with address-register stride `#5`; use contiguous transposed writes + `Gather` instead (verified via `llvm-objdump -d`).
+7. **Missing `V→MTE2` and `MTE3→MTE2` Barriers Across Multi-Chunk GDR Phases (Real-Silicon Non-Determinism!)**:
+   - In `X90FloatGateGdr::ProcessFastMultiChunk`, missing a barrier at the end of Phase 0 `for (c = 0; c < fullChunks; ++c)` allowed `c=1` `MTE2` to overwrite `ub_temp0`/`ub_temp_half_2` while `c=0` `PIPE_V` was reading them (only triggers for `fullChunks >= 2`, i.e., T128/T256).
+   - Missing `PipeBarrier<PIPE_ALL>()` at the end of `ProcessFastMultiChunk` allowed `ProcessSequentialFP32Range`'s leading `DataCopy(ub_temp4, gFloatGlobal[...])` (`PIPE_MTE2`) to stomp on `ub_temp_half_4` while `head = 31`'s async `lsGlobal` `PIPE_MTE3` store was still draining (`max_abs = 56320` on `head 31`, intermittent on `pad65`!). Always drain `MTE3` with `PipeBarrier<PIPE_ALL>()` before switching execution phases.
+8. **Shrinking Cube Tile Width (`W=128→64` or `MBlk=64→32`) in Compute-Bound `X90QLinearFp32Token` (REGRESSION)**:
+   - On `K=4096, N=2048` and `K=2048, N=8192/4096` for T128/T256, `MBlk=64, W=128` (`K=2048`) and `MBlk=64, W=64` (`K=4096`) are already compute/vector-bound. Halving `W` or `MBlk` to fit more rows into L1 regressed T256 `X90QLinearFp32Token` by `+25–37 ms` (restoring `MBlk=64, W=128` looped across `NumMB=2` recovered `-37.1 ms` immediately).
+9. **Running Concurrent `atc` Jobs on 11 GiB RAM WSL VM**:
+   - Two concurrent `atc` jobs (`TE_PARALLEL_COMPILER=8`) caused 17 GiB swap thrashing. Always run ATC jobs strictly sequentially (`TE_PARALLEL_COMPILER=4` for 4L, `2` for 40L).
+10. **Stock `measure_backend_default` Ignores `X90_PROFILE_DIR`**:
+    - Always capture 4L/40L `.prof` traces via `bench_4layer` (which invokes `HMS_HiAIOptions_SetOmOptions(HIAI_OM_TYPE_PROFILING, ...)` when `X90_PROFILE_DIR` is set).
 
 1. **`adjacent-pairs.patch` on `X90ExpertUpQuant` (ABANDONED)**:
    - Trying to pack 2 adjacent weight slices into all 64 KiB of L0B to reduce Cube calls breaks L0B ping-pong. Tier-2 CAModel waveform proved `X90ExpertUpQuant` is already `94.4% -> 98.6%` MTE2-bound (Cube only `9.4%`), so breaking L0B double buffering hurts throughput.

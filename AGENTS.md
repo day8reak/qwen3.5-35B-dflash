@@ -10,4 +10,4 @@
 
 进行 DFlash 移植和整网验收时，参阅[DFlash 批量验证、Draft 与前缀提交](.skills/optimize-x90-dflash/SKILL.md)。
 
-整理 Target 部署交付件、生产源码包以及向 GitHub 上传代码与算子时，遵循 [Target 部署交付清单、生产源码包与 GitHub 上传规范](docs/target-delivery-and-release-guidelines.md)。
+整理 Target 部署交付件、生产源码包以及向 GitHub 上传代码与算子时，遵循 [Target 部署交付清单、生产源码包与 GitHub 上传规范](docs/target-delivery-and-release-guidelines.md)。所有算子与多宽度（T64/T128/T256）改动须通过真机多次重复运行逐位确定性校验（完整 FP32 logits 与全部状态 `bit_equal=True, max_abs=0`），严禁存在随机性或偶发抖动。
