@@ -9,3 +9,5 @@
 每次确认一项蓝区 Target 性能优化有效后，在 [40 层 Target 性能优化记录](docs/reports/target40-performance.md) 追加具体改动、测量口径、实测收益和精度对照，将这项记录推送到当前外部直通分支。
 
 进行 DFlash 移植和整网验收时，参阅[DFlash 批量验证、Draft 与前缀提交](.skills/optimize-x90-dflash/SKILL.md)。
+
+整理 Target 部署交付件、生产源码包以及向 GitHub 上传代码与算子时，遵循 [Target 部署交付清单、生产源码包与 GitHub 上传规范](docs/target-delivery-and-release-guidelines.md)。
