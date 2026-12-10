@@ -15,7 +15,8 @@ class PipelinedLmHead {
     static constexpr uint32_t CStride = M * W;       // 8192 int32s (32 KB)
     static constexpr uint32_t RelayEle = G * M * W;  // 65536 int32s (256 KB)
     static constexpr uint32_t ScaleEle = G * W;      // 4096 halfs (8 KB)
-    static constexpr uint32_t SFloat = G * W;
+    static constexpr uint32_t DotsStride = G * W;    // 4096 int32s (16 KB)
+    static constexpr uint32_t SFloat = 2 * DotsStride;
     static constexpr uint32_t SHalf  = SFloat + G * W;
     static constexpr uint32_t OutOff = SHalf + (G * W) / 2;
     static constexpr uint32_t TokOff = OutOff + W;
@@ -112,7 +113,7 @@ class PipelinedLmHead {
         const event_t evSc  = slot ? EVENT_ID3 : EVENT_ID2;
         const event_t evRel = slot ? EVENT_ID1 : EVENT_ID0;
         auto buf     = work.Get<float>();
-        auto dots    = buf[0].ReinterpretCast<int32_t>();
+        auto dotsBase = buf[0].ReinterpretCast<int32_t>();
         auto sc      = buf[SFloat];
         auto sh      = buf[SHalf].ReinterpretCast<half>();
         auto outBase = buf[OutOff].ReinterpretCast<half>();
@@ -131,25 +132,29 @@ class PipelinedLmHead {
         Cast(sc, sh, RoundMode::CAST_NONE, ScaleEle);
         PipeBarrier<PIPE_V>();
 
-        auto dp = (__ubuf__ int32_t*)dots.GetPhyAddr();
         auto sp = (__ubuf__ float*)sc.GetPhyAddr();
         auto tpBase = (__ubuf__ float*)tokens.GetPhyAddr();
+        const DataCopyParams dotCopy{static_cast<uint16_t>(G), static_cast<uint16_t>(W / 8),
+                                     static_cast<uint16_t>((M - 1) * W / 8), 0};
 
         WaitFlag<HardEvent::FIX_MTE1>(evRel);
+        DataCopy(dotsBase[0], relCur[0], dotCopy);
+        SetFlag<HardEvent::MTE1_V>(EVENT_ID4);
         for (uint32_t row = 0; row < M; ++row) {
-            const uint32_t oSlot = row & 1;
-            auto out = outBase[oSlot * W];
-            if (row >= 1) {
-                WaitFlag<HardEvent::V_MTE1>(EVENT_ID2);
+            const uint32_t rs = row & 1, rn = rs ^ 1;
+            const event_t evMV = rs ? EVENT_ID5 : EVENT_ID4, evMVN = rn ? EVENT_ID5 : EVENT_ID4;
+            const event_t evO  = rs ? EVENT_ID1 : EVENT_ID0;
+            if (row + 1 < M) {
+                if (row >= 1) WaitFlag<HardEvent::V_MTE1>(evMVN);
+                DataCopy(dotsBase[rn * DotsStride], relCur[(row + 1) * W], dotCopy);
+                SetFlag<HardEvent::MTE1_V>(evMVN);
             }
-            DataCopy(dots, relCur[row * W],
-                     {static_cast<uint16_t>(G), static_cast<uint16_t>(W / 8),
-                      static_cast<uint16_t>((M - 1) * W / 8), 0});
-            SetFlag<HardEvent::MTE1_V>(EVENT_ID2);
             if (row >= 2) {
-                WaitFlag<HardEvent::MTE3_V>(oSlot ? EVENT_ID1 : EVENT_ID0);
+                WaitFlag<HardEvent::MTE3_V>(evO);
             }
-            WaitFlag<HardEvent::MTE1_V>(EVENT_ID2);
+            WaitFlag<HardEvent::MTE1_V>(evMV);
+            auto dp = (__ubuf__ int32_t*)dotsBase[rs * DotsStride].GetPhyAddr();
+            auto out = outBase[rs * W];
             auto yp = (__ubuf__ half*)out.GetPhyAddr();
             auto tp = tpBase + row;
             __VEC_SCOPE__ {
@@ -176,15 +181,16 @@ class PipelinedLmHead {
                     Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(yp + j, result, all);
                 }
             }
-            SetFlag<HardEvent::V_MTE1>(EVENT_ID2);
-            SetFlag<HardEvent::V_MTE3>(oSlot ? EVENT_ID1 : EVENT_ID0);
-            WaitFlag<HardEvent::V_MTE3>(oSlot ? EVENT_ID1 : EVENT_ID0);
+            SetFlag<HardEvent::V_MTE1>(evMV);
+            SetFlag<HardEvent::V_MTE3>(evO);
+            WaitFlag<HardEvent::V_MTE3>(evO);
             DataCopy(y[static_cast<uint64_t>(row) * N + col], out, W);
-            SetFlag<HardEvent::MTE3_V>(oSlot ? EVENT_ID1 : EVENT_ID0);
+            SetFlag<HardEvent::MTE3_V>(evO);
         }
         SetFlag<HardEvent::MTE1_FIX>(evRel);
         SetFlag<HardEvent::V_MTE1>(EVENT_ID3);
-        WaitFlag<HardEvent::V_MTE1>(EVENT_ID2);
+        WaitFlag<HardEvent::V_MTE1>(EVENT_ID4);
+        WaitFlag<HardEvent::V_MTE1>(EVENT_ID5);
         WaitFlag<HardEvent::MTE3_V>(EVENT_ID0);
         WaitFlag<HardEvent::MTE3_V>(EVENT_ID1);
     }

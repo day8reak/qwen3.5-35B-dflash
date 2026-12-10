@@ -179,6 +179,48 @@ static void run_model(Model *m) {
     NN(OH_NNExecutor_RunSync(m->e, m->t, m->ni, m->t + m->ni, m->no));
 }
 
+// Draft KV cache execution mode:
+//   0 = copy    (legacy: 12x 2.5 MiB CPU slot_copy every call)
+//   1 = swap    (zero-copy CPU pointer swap between input/output KV tensors)
+//   2 = inplace (pass in_t[di_cache[c]] as out_t[1+c] so X90DraftCacheWrite skips copyFull too)
+static int g_draft_kv_mode = -1;
+static void run_dinc_step(Model *dinc, const size_t di_cache[12]) {
+    if (g_draft_kv_mode < 0) {
+        const char *env = getenv("DFLASH_DRAFT_KV_MODE");
+        if (env && !strcmp(env, "copy")) g_draft_kv_mode = 0;
+        else if (env && !strcmp(env, "swap")) g_draft_kv_mode = 1;
+        else g_draft_kv_mode = 2;
+    }
+    if (g_draft_kv_mode == 2) {
+        NN_Tensor *out_t[13];
+        out_t[0] = dinc->t[dinc->ni + 0];
+        for (size_t c = 0; c < 12; c++) out_t[1 + c] = dinc->t[di_cache[c]];
+        OH_NN_ReturnCode rc = OH_NNExecutor_RunSync(dinc->e, dinc->t, dinc->ni, out_t, dinc->no);
+        if (rc == OH_NN_SUCCESS) {
+            static bool printed = false;
+            if (!printed) { printf("INFO draft_kv_mode=INPLACE (0 CPU copy + 0 NPU copyFull)\n"); printed = true; }
+            return;
+        }
+        printf("INFO draft_kv_mode=INPLACE_FAILED(rc=%d) -> fallback to SWAP\n", rc);
+        g_draft_kv_mode = 1;
+    }
+    run_model(dinc);
+    if (g_draft_kv_mode == 1) {
+        static bool printed = false;
+        if (!printed) { printf("INFO draft_kv_mode=SWAP (0 CPU copy)\n"); printed = true; }
+        for (size_t c = 0; c < 12; c++) {
+            size_t in_i = di_cache[c];
+            size_t out_i = dinc->ni + 1 + c;
+            Slot tmp_s = dinc->s[in_i]; dinc->s[in_i] = dinc->s[out_i]; dinc->s[out_i] = tmp_s;
+            NN_Tensor *tmp_t = dinc->t[in_i]; dinc->t[in_i] = dinc->t[out_i]; dinc->t[out_i] = tmp_t;
+        }
+    } else {
+        static bool printed = false;
+        if (!printed) { printf("INFO draft_kv_mode=COPY (legacy 30MiB CPU memcpy)\n"); printed = true; }
+        for (size_t c = 0; c < 12; c++) slot_copy(&dinc->s[di_cache[c]], &dinc->s[dinc->ni + 1 + c]);
+    }
+}
+
 static uint16_t f32_to_f16(float f) {
     uint32_t u; memcpy(&u, &f, 4);
     uint32_t sign = (u >> 16) & 0x8000u;
@@ -276,6 +318,9 @@ static int64_t load_staged_t16(StagedT16 *st, size_t dev, const char *root, cons
     } else if (!strcmp(blk_prefix, "vopt3-fast")) {
         st->use_fast_commit = true;
         dir_prefix = "vopt3";
+    } else if (!strcmp(blk_prefix, "vopt5-fast")) {
+        st->use_fast_commit = true;
+        dir_prefix = "vopt5";
     } else if (!strcmp(blk_prefix, "vopt8-fast")) {
         st->use_fast_commit = true;
         st->max_verify_rows = 8;
@@ -285,17 +330,9 @@ static int64_t load_staged_t16(StagedT16 *st, size_t dev, const char *root, cons
     total += load_model(&st->embed16, dev, dir, "embed16");
     OK(st->embed16.ni == 1 && st->embed16.no == 1);
 
-    for (int b = 0; b < 10; b++) {
-        char name[32];
-        snprintf(name, sizeof(name), "t16_block%d", b);
-        snprintf(dir, sizeof(dir), "%s/%s-%s", root, dir_prefix, name);
-        total += load_model(&st->blk[b], dev, dir, name);
-        size_t exp_no = (b == 0 || b == 1 || b == 4 || b == 5 || b == 8 || b == 9) ? 22u : 21u;
-        OK(st->blk[b].ni == 13 && st->blk[b].no == exp_no);
-    }
-
+    // Pre-load head16 + commit_gdn20 BEFORE the 10x 4L blocks (12 GB) so they stay in low-fragmentation RAM
     const char *vhead_dir = getenv("DFLASH_VHEAD_DIR");
-    if (!vhead_dir || !*vhead_dir) vhead_dir = "staged-lm_head_accept16";
+    if (!vhead_dir || !*vhead_dir) vhead_dir = "vopt-lm_head_accept16";
     snprintf(dir, sizeof(dir), "%s/%s", root, vhead_dir);
     total += load_model(&st->head16, dev, dir, "lm_head_accept16");
     OK(st->head16.ni == 3 && st->head16.no == 3);
@@ -307,13 +344,31 @@ static int64_t load_staged_t16(StagedT16 *st, size_t dev, const char *root, cons
                 total += load_model(&st->cm20[h][p], dev, dir, "commit_gdn20");
                 OK(st->cm20[h][p].ni == 77 && st->cm20[h][p].no == 15);
                 slot_zero(&st->cm20[h][p].s[1]);
+                // Free unused dummy input/output ION buffers (~140 MB saved!)
+                for (size_t i = 2; i < st->cm20[h][p].ni; i++) {
+                    if (st->cm20[h][p].t[i]) { OH_NNTensor_Destroy(&st->cm20[h][p].t[i]); st->cm20[h][p].t[i] = NULL; }
+                }
+                if (p == 1) {
+                    for (size_t i = st->cm20[h][p].ni; i < st->cm20[h][p].ni + st->cm20[h][p].no; i++) {
+                        if (st->cm20[h][p].t[i]) { OH_NNTensor_Destroy(&st->cm20[h][p].t[i]); st->cm20[h][p].t[i] = NULL; }
+                    }
+                }
             }
         }
-        printf("INFO fast_commit=ENABLED (2x commit_gdn20 ping-pong + in-place KV/Conv)\n");
+        printf("INFO fast_commit=ENABLED (2x commit_gdn20 ping-pong + in-place KV/Conv, pre-loaded)\n");
     } else {
         snprintf(dir, sizeof(dir), "%s/%s-commit4", root, dir_prefix);
         total += load_model(&st->commit4, dev, dir, "commit4");
         OK(st->commit4.ni == 30 && st->commit4.no == 8);
+    }
+
+    for (int b = 0; b < 10; b++) {
+        char name[32];
+        snprintf(name, sizeof(name), "t16_block%d", b);
+        snprintf(dir, sizeof(dir), "%s/%s-%s", root, dir_prefix, name);
+        total += load_model(&st->blk[b], dev, dir, name);
+        size_t exp_no = (b == 0 || b == 1 || b == 4 || b == 5 || b == 8 || b == 9) ? 22u : 21u;
+        OK(st->blk[b].ni == 13 && st->blk[b].no == exp_no);
     }
     return total;
 }
@@ -335,7 +390,7 @@ static void zero_staged_t16_states(StagedT16 *st) {
     for (int b = 0; b < 10; b++) {
         for (int s = 0; s < 8; s++) slot_zero(&st->blk[b].s[5 + s]);
     }
-    st->commit_parity = 0;
+    // Note: do NOT reset st->commit_parity; blk[b].t[6+2*l] tracks the actual swapped ping-pong tensors!
 }
 
 typedef struct {
@@ -495,24 +550,28 @@ static void *cpu_commit_worker(void *arg) {
     return NULL;
 }
 
+static int64_t g_cm_h0_ns = 0, g_cm_h1_ns = 0;
+
 static void commit_fast_all(StagedT16 *st, int32_t start, int32_t count, uint16_t *out_feats_interleaved, VerifyBreakdown *bd) {
     int64_t t0 = now_ns();
     if (out_feats_interleaved) {
         memset(out_feats_interleaved, 0, 16u * 16384u * 2u);
     }
-    // Launch 2 CPU worker threads (KV + Conv + Feat extract) IN PARALLEL with NPU commit_gdn20!
-    CpuCommitArg args[2] = {
-        {st, 0, 5, start, count, out_feats_interleaved, 0},
-        {st, 5, 10, start, count, out_feats_interleaved, 0},
+    // Launch 4 CPU worker threads (KV + Conv + Feat extract) IN PARALLEL with NPU commit_gdn20!
+    CpuCommitArg args[4] = {
+        {st, 0, 3, start, count, out_feats_interleaved, 0},
+        {st, 3, 6, start, count, out_feats_interleaved, 0},
+        {st, 6, 8, start, count, out_feats_interleaved, 0},
+        {st, 8, 10, start, count, out_feats_interleaved, 0},
     };
-    pthread_t th[2];
-    OK(pthread_create(&th[0], NULL, cpu_commit_worker, &args[0]) == 0);
-    OK(pthread_create(&th[1], NULL, cpu_commit_worker, &args[1]) == 0);
+    pthread_t th[4];
+    for (int i = 0; i < 4; i++) OK(pthread_create(&th[i], NULL, cpu_commit_worker, &args[i]) == 0);
 
     // Main thread runs 2 x commit_gdn20 (15 GDN states each) on NPU with fixed ping-pong executors
     int64_t tg0 = now_ns();
     int par = st->commit_parity;
     for (int h = 0; h < 2; h++) {
+        int64_t th0 = now_ns();
         Model *cm = &st->cm20[h][par];
         Model *holder = &st->cm20[h][0];
         slot_write(&cm->s[0], &count, 4);
@@ -535,6 +594,8 @@ static void commit_fast_all(StagedT16 *st, int32_t start, int32_t count, uint16_
             }
         }
         NN(OH_NNExecutor_RunSync(cm->e, in_t, 77, out_t, 15));
+        int64_t th1 = now_ns();
+        if (h == 0) g_cm_h0_ns += (th1 - th0); else g_cm_h1_ns += (th1 - th0);
         for (int bi = 0; bi < 5; bi++) {
             Model *m = &st->blk[h * 5 + bi];
             for (int l = 0; l < 3; l++) {
@@ -551,10 +612,10 @@ static void commit_fast_all(StagedT16 *st, int32_t start, int32_t count, uint16_
     st->commit_parity ^= 1;
     int64_t tg1 = now_ns();
 
-    OK(pthread_join(th[0], NULL) == 0);
-    OK(pthread_join(th[1], NULL) == 0);
+    for (int i = 0; i < 4; i++) OK(pthread_join(th[i], NULL) == 0);
     int64_t tend = now_ns();
-    int64_t max_cpu = args[0].elapsed_ns > args[1].elapsed_ns ? args[0].elapsed_ns : args[1].elapsed_ns;
+    int64_t max_cpu = args[0].elapsed_ns;
+    for (int i = 1; i < 4; i++) if (args[i].elapsed_ns > max_cpu) max_cpu = args[i].elapsed_ns;
     g_cm_cpu_ns += max_cpu;
     g_cm_gdn_ns += (tg1 - tg0);
     g_cm_calls++;
@@ -582,19 +643,47 @@ static void run_staged_t16_step(
     int64_t t1 = now_ns();
     if (bd) bd->embed_ns += (t1 - t0);
 
+    static int zc40 = -1;
+    if (zc40 < 0) {
+        const char *e = getenv("DFLASH_ZC40");
+        zc40 = (e && !strcmp(e, "0")) ? 0 : 1;
+        printf("INFO zerocopy_40l=%d\n", zc40);
+    }
+
+    if (zc40) {
+        int64_t tc0 = now_ns();
+        slot_write(&st->blk[0].s[1], pos, 64);
+        slot_write(&st->blk[0].s[2], &eff16, 2);
+        slot_write(&st->blk[0].s[3], mask_buf, 16u * 2048u * 4u);
+        slot_write(&st->blk[0].s[4], &qlen, 8);
+        if (bd) bd->copy_ns += (now_ns() - tc0);
+    }
+
     for (int b = 0; b < 10; b++) {
         Model *m = &st->blk[b];
-        int64_t tc0 = now_ns();
-        if (b == 0) slot_copy(&m->s[0], &st->embed16.s[st->embed16.ni + 0]);
-        else        slot_copy(&m->s[0], &st->blk[b - 1].s[st->blk[b - 1].ni + 0]);
-        slot_write(&m->s[1], pos, 64);
-        slot_write(&m->s[2], &eff16, 2);
-        slot_write(&m->s[3], mask_buf, 16u * 2048u * 4u);
-        slot_write(&m->s[4], &qlen, 8);
-        int64_t tb0 = now_ns();
-        if (bd) bd->copy_ns += (tb0 - tc0);
-
-        run_model(m);
+        int64_t tb0;
+        if (zc40) {
+            NN_Tensor *in_t[13];
+            in_t[0] = (b == 0) ? st->embed16.t[st->embed16.ni + 0] : st->blk[b - 1].t[st->blk[b - 1].ni + 0];
+            in_t[1] = st->blk[0].t[1];
+            in_t[2] = st->blk[0].t[2];
+            in_t[3] = st->blk[0].t[3];
+            in_t[4] = st->blk[0].t[4];
+            for (int s = 5; s < 13; s++) in_t[s] = m->t[s];
+            tb0 = now_ns();
+            NN(OH_NNExecutor_RunSync(m->e, in_t, 13, m->t + m->ni, m->no));
+        } else {
+            int64_t tc0 = now_ns();
+            if (b == 0) slot_copy(&m->s[0], &st->embed16.s[st->embed16.ni + 0]);
+            else        slot_copy(&m->s[0], &st->blk[b - 1].s[st->blk[b - 1].ni + 0]);
+            slot_write(&m->s[1], pos, 64);
+            slot_write(&m->s[2], &eff16, 2);
+            slot_write(&m->s[3], mask_buf, 16u * 2048u * 4u);
+            slot_write(&m->s[4], &qlen, 8);
+            tb0 = now_ns();
+            if (bd) bd->copy_ns += (tb0 - tc0);
+            run_model(m);
+        }
         int64_t tb1 = now_ns();
         if (bd) {
             bd->blocks_ns += (tb1 - tb0);
@@ -609,10 +698,15 @@ static void run_staged_t16_step(
     int32_t consumed = 16, following = 0;
     if (!force_commit16 || out_top1 != NULL) {
         int64_t th0 = now_ns();
-        slot_copy(&st->head16.s[0], &st->blk[9].s[st->blk[9].ni + 0]);
         slot_write(&st->head16.s[1], ids, 64);
         slot_write(&st->head16.s[2], &eff16, 2);
-        run_model(&st->head16);
+        if (zc40) {
+            NN_Tensor *in_h[3] = { st->blk[9].t[st->blk[9].ni + 0], st->head16.t[1], st->head16.t[2] };
+            NN(OH_NNExecutor_RunSync(st->head16.e, in_h, 3, st->head16.t + st->head16.ni, st->head16.no));
+        } else {
+            slot_copy(&st->head16.s[0], &st->blk[9].s[st->blk[9].ni + 0]);
+            run_model(&st->head16);
+        }
         slot_read(&st->head16.s[st->head16.ni + 0], &consumed, 4);
         slot_read(&st->head16.s[st->head16.ni + 1], &following, 4);
         if (out_top1) slot_read(&st->head16.s[st->head16.ni + 2], out_top1, 64);
@@ -756,9 +850,9 @@ int main(int argc, char **argv) {
         char dir[512];
         Model dinc, dhead;
         const char *draft_dir = getenv("DFLASH_DRAFT_DIR");
-        if (!draft_dir || !*draft_dir) draft_dir = "draft6-inc";
+        if (!draft_dir || !*draft_dir) draft_dir = "draft6-fast-v3";
         const char *dhead_dir = getenv("DFLASH_DHEAD_DIR");
-        if (!dhead_dir || !*dhead_dir) dhead_dir = "draft-w4-head";
+        if (!dhead_dir || !*dhead_dir) dhead_dir = "vopt-draft-w4-head";
         snprintf(dir, sizeof(dir), "%s/%s", board_root, draft_dir);
         load_model(&dinc, dev, dir, "draft6_inc");
         snprintf(dir, sizeof(dir), "%s/%s", board_root, dhead_dir);
@@ -844,8 +938,7 @@ int main(int argc, char **argv) {
                 slot_write(&dinc.s[di_ctx_start], &st, 4);
                 slot_write(&dinc.s[di_ctx_valid], &vl, 4);
                 slot_write(&dinc.s[di_total_ctx], &tot, 4);
-                run_model(&dinc);
-                for (size_t c = 0; c < 12; c++) slot_copy(&dinc.s[di_cache[c]], &dinc.s[dinc.ni + 1 + c]);
+                run_dinc_step(&dinc, di_cache);
             }
 
             int emitted = 0, qrounds = 0, qacc = 0, qprop = 0, hit_eos = 0;
@@ -870,11 +963,12 @@ int main(int argc, char **argv) {
                     slot_write(&dinc.s[di_ctx_start], &p_start, 4);
                     slot_write(&dinc.s[di_ctx_valid], &p_valid, 4);
                     slot_write(&dinc.s[di_total_ctx], &tot, 4);
-                    run_model(&dinc);
-                    for (size_t c = 0; c < 12; c++) slot_copy(&dinc.s[di_cache[c]], &dinc.s[dinc.ni + 1 + c]);
+                    run_dinc_step(&dinc, di_cache);
                 }
-                slot_copy(&dhead.s[0], &dinc.s[dinc.ni + 0]);
-                run_model(&dhead);
+                {
+                    NN_Tensor *in_dh[1] = { dinc.t[dinc.ni + 0] };
+                    NN(OH_NNExecutor_RunSync(dhead.e, in_dh, 1, dhead.t + dhead.ni, dhead.no));
+                }
                 int32_t dtop[16];
                 slot_read(&dhead.s[dhead.ni + 0], dtop, 64);
 
@@ -932,10 +1026,32 @@ int main(int argc, char **argv) {
     char pbuf[512];
     StagedT16 t16;
     bool t16_loaded = false;
+    Model dinc = {0}, dhead = {0};
+    bool draft_loaded = false;
     int32_t first_token = -1;
     int64_t prefill_ns = 0;
     void *saved_states[80] = {0};
     size_t saved_bytes[80] = {0};
+
+    // Draft-first load order: load 736 MB Draft BEFORE 12 GB 40L Target so Draft sits in contiguous physical RAM!
+    if (do_dflash) {
+        char dir[512];
+        int64_t df_load_t0 = now_ns();
+        const char *draft_dir = getenv("DFLASH_DRAFT_DIR");
+        if (!draft_dir || !*draft_dir) draft_dir = "draft6-fast-v3";
+        const char *dhead_dir = getenv("DFLASH_DHEAD_DIR");
+        if (!dhead_dir || !*dhead_dir) dhead_dir = "vopt-draft-w4-head";
+        snprintf(dir, sizeof(dir), "%s/%s", board_root, draft_dir);
+        int64_t dinc_load_ns = load_model(&dinc, dev, dir, "draft6_inc");
+        OK(dinc.ni == 21 && dinc.no == 13);
+        snprintf(dir, sizeof(dir), "%s/%s", board_root, dhead_dir);
+        int64_t dhead_load_ns = load_model(&dhead, dev, dir, "draft_w4_head");
+        OK(dhead.ni == 1 && dhead.no == 1);
+        draft_loaded = true;
+        int64_t df_load_ns = now_ns() - df_load_t0;
+        printf("DRAFT_LOAD_MS %.3f (dinc=%.3f dhead=%.3f)\n",
+               ns_to_ms(df_load_ns), ns_to_ms(dinc_load_ns), ns_to_ms(dhead_load_ns));
+    }
 
     if (do_prefill) {
         // =========================================================================
@@ -1028,23 +1144,7 @@ int main(int argc, char **argv) {
     uint16_t *noise_emb = NULL, *ctx_chunk = NULL;
 
     if (do_dflash) {
-        char dir[512];
-        Model dinc, dhead;
-        int64_t df_load_t0 = now_ns();
-        const char *draft_dir = getenv("DFLASH_DRAFT_DIR");
-        if (!draft_dir || !*draft_dir) draft_dir = "draft6-inc";
-        const char *dhead_dir = getenv("DFLASH_DHEAD_DIR");
-        if (!dhead_dir || !*dhead_dir) dhead_dir = "draft-w4-head";
-        snprintf(dir, sizeof(dir), "%s/%s", board_root, draft_dir);
-        int64_t dinc_load_ns = load_model(&dinc, dev, dir, "draft6_inc");
-        OK(dinc.ni == 21 && dinc.no == 13);
-        snprintf(dir, sizeof(dir), "%s/%s", board_root, dhead_dir);
-        int64_t dhead_load_ns = load_model(&dhead, dev, dir, "draft_w4_head");
-        OK(dhead.ni == 1 && dhead.no == 1);
-        int64_t df_load_ns = now_ns() - df_load_t0;
-        printf("DRAFT_LOAD_MS %.3f (dinc=%.3f dhead=%.3f)\n",
-               ns_to_ms(df_load_ns), ns_to_ms(dinc_load_ns), ns_to_ms(dhead_load_ns));
-
+        OK(draft_loaded);
         if (!t16_loaded) {
             int64_t t16_load_ns = load_staged_t16(&t16, dev, board_root, blk_prefix);
             t16_loaded = true;
@@ -1098,8 +1198,7 @@ int main(int argc, char **argv) {
         slot_write(&dinc.s[di_ctx_start], &st, 4);
         slot_write(&dinc.s[di_ctx_valid], &vl, 4);
         slot_write(&dinc.s[di_total_ctx], &tot, 4);
-        run_model(&dinc);
-        for (size_t c = 0; c < 12; c++) slot_copy(&dinc.s[di_cache[c]], &dinc.s[dinc.ni + 1 + c]);
+        run_dinc_step(&dinc, di_cache);
     }
     df_prime_ns = now_ns() - df_prime_t0;
     printf("DFLASH_PRIME_MS %.3f\n", ns_to_ms(df_prime_ns));
@@ -1133,14 +1232,15 @@ int main(int argc, char **argv) {
             slot_write(&dinc.s[di_ctx_start], &pending_start, 4);
             slot_write(&dinc.s[di_ctx_valid], &pending_valid, 4);
             slot_write(&dinc.s[di_total_ctx], &tot, 4);
-            run_model(&dinc);
-            for (size_t c = 0; c < 12; c++) slot_copy(&dinc.s[di_cache[c]], &dinc.s[dinc.ni + 1 + c]);
+            run_dinc_step(&dinc, di_cache);
             dcore_ns = now_ns() - dt0;
             sum_draft_core_ns += dcore_ns;
         }
         int64_t dh0 = now_ns();
-        slot_copy(&dhead.s[0], &dinc.s[dinc.ni + 0]);
-        run_model(&dhead);
+        {
+            NN_Tensor *in_dh[1] = { dinc.t[dinc.ni + 0] };
+            NN(OH_NNExecutor_RunSync(dhead.e, in_dh, 1, dhead.t + dhead.ni, dhead.no));
+        }
         int32_t dtop[16];
         slot_read(&dhead.s[dhead.ni + 0], dtop, 64);
         int64_t dt1 = now_ns();
@@ -1199,9 +1299,11 @@ int main(int argc, char **argv) {
     double avg_dcore_ms  = full_draft_calls ? (ns_to_ms(sum_draft_core_ns) / (double)full_draft_calls) : 0.0;
     double avg_dhead_ms  = rounds ? (ns_to_ms(sum_draft_head_ns) / (double)rounds) : 0.0;
     if (g_cm_calls > 0) {
-        printf("FAST_COMMIT_SUB_MS calls=%d cpu_parallel_ms=%.2f gdn20_npu_ms=%.2f\n",
+        printf("FAST_COMMIT_SUB_MS calls=%d cpu_parallel_ms=%.2f gdn20_npu_ms=%.2f (h0=%.2f h1=%.2f)\n",
                g_cm_calls, ns_to_ms(g_cm_cpu_ns) / g_cm_calls,
-               ns_to_ms(g_cm_gdn_ns) / g_cm_calls);
+               ns_to_ms(g_cm_gdn_ns) / g_cm_calls,
+               ns_to_ms(g_cm_h0_ns) / g_cm_calls,
+               ns_to_ms(g_cm_h1_ns) / g_cm_calls);
     }
     printf("VERIFY_40L_BREAKDOWN avg_total_ms=%.2f embed_ms=%.2f blocks_ms=%.2f head_ms=%.2f commit_ms=%.2f copy_ms=%.2f\n",
            avg_verify_ms,

@@ -83,7 +83,7 @@ ge::graphStatus dtype_pred(gert::InferDataTypeContext* c) {
     c->SetOutputDataType(0, ge::DT_FLOAT16); c->SetOutputDataType(1, ge::DT_FLOAT); return ge::GRAPH_SUCCESS;
 }
 ge::graphStatus tile_pred(gert::TilingContext* c) {
-    optiling::X90Chunk16PredictRanksTilingData d; d.set_headsPerCore(2); return finish(c, d, 8);
+    optiling::X90Chunk16PredictRanksTilingData d; d.set_headsPerCore(16); return finish(c, d, 1);
 }
 
 // 5. X90Chunk16ReplayRanks (8-core)
