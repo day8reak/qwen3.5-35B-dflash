@@ -8,7 +8,7 @@ target_include_directories(generate PRIVATE "${ENGINE_DIR}" "${ENGINE_DIR}/backe
 target_link_libraries(generate PRIVATE "${ENGINE_LIBRARY}" m)
 
 # Optional board checks use the same model adapter as the production command.
-foreach(check IN ITEMS capture_padding_logits measure_target_latency)
+foreach(check IN ITEMS capture_padding_logits measure_target_latency measure_prefill_long)
     add_executable(${check} EXCLUDE_FROM_ALL
         ../tests/${check}.cpp qwen3_5_35b_a3b_w4a8.cpp)
     target_compile_features(${check} PRIVATE cxx_std_17)

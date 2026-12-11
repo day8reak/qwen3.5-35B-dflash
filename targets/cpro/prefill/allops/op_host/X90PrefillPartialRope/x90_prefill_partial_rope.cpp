@@ -5,7 +5,7 @@ template<class X, class Y> bool Valid(const X& x, const Y& c, const Y& s) {
     if (x.GetDimNum() != 4 || x.GetDim(0) != 1 || x.GetDim(3) != 256) return false;
     const int64_t t = x.GetDim(1);
     const int64_t h = x.GetDim(2);
-    return (t == 64 || t == 128 || t == 256) && (h == 2 || h == 16) &&
+    return (t == 1 || t == 64 || t == 128 || t == 256) && (h == 2 || h == 16) &&
            c.GetDimNum() == 3 && c.GetDim(0) == 1 && c.GetDim(1) == t && c.GetDim(2) == 64 &&
            s.GetDimNum() == 3 && s.GetDim(0) == 1 && s.GetDim(1) == t && s.GetDim(2) == 64;
 }

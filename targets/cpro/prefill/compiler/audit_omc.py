@@ -250,6 +250,31 @@ def audit_omc(model_path: Path, include_tasks: bool = False) -> dict:
                         "expected": hex(expected),
                     })
 
+    # Zero-copy IO offset audit: KirinX90 HiAI ROM truncates Data/NetOutput zero-copy offsets
+    # >= 4 GiB (0x1_0000_0000) to uint32_t, silently corrupting RefData state inputs on device.
+    memory_size = model_def.attr["memory_size"].i if "memory_size" in model_def.attr else 0
+    zero_copy_size = (
+        model_def.attr["zero_copy_memory_size"].i
+        if "zero_copy_memory_size" in model_def.attr
+        else 0
+    )
+    max_io_offset = 0
+    bad_io_offsets = []
+    for g in model_def.graph:
+        for op in g.op:
+            if op.type == "Data":
+                for off in op.output_i:
+                    if off > max_io_offset:
+                        max_io_offset = off
+                    if off >= (1 << 32):
+                        bad_io_offsets.append({"node": op.name, "kind": "Data", "offset": hex(off)})
+            elif op.type == "NetOutput":
+                for idx_o, off in enumerate(op.input_i):
+                    if off > max_io_offset:
+                        max_io_offset = off
+                    if off >= (1 << 32):
+                        bad_io_offsets.append({"node": f"NetOutput:{idx_o}", "kind": "NetOutput", "offset": hex(off)})
+
     report = {
         "model": str(model_path),
         "kernel_tasks": len(mobile_slots),
@@ -263,6 +288,13 @@ def audit_omc(model_path: Path, include_tasks: bool = False) -> dict:
             "ok_fc_refs": ok_fc_refs,
             "raw_var_args": raw_var_args,
             "bad_samples": bad_fc_samples,
+        },
+        "zero_copy": {
+            "memory_size": memory_size,
+            "zero_copy_memory_size": zero_copy_size,
+            "max_io_offset": max_io_offset,
+            "io_offsets_ge_4gib": len(bad_io_offsets),
+            "bad_samples": bad_io_offsets[:10],
         },
     }
     if include_tasks:
@@ -280,14 +312,17 @@ def main():
     if args.json_out:
         args.json_out.write_text(json.dumps(report, indent=2) + "\n")
     rel = report["relocation"]
+    zc = report["zero_copy"]
     print(
         f"OMC audit: tasks={report['kernel_tasks']} missing={report['missing_count']} "
         f"mismatches={len(report['kernel_mismatches'])} "
-        f"fc_ok={rel['ok_fc_refs']}/{rel['total_fc_refs']} raw_var={rel['raw_var_args']}"
+        f"fc_ok={rel['ok_fc_refs']}/{rel['total_fc_refs']} raw_var={rel['raw_var_args']} "
+        f"mem={zc['memory_size']/1073741824:.2f}GiB io_ge_4gib={zc['io_offsets_ge_4gib']}"
     )
     if args.strict:
         if (report["missing_count"] or report["kernel_mismatches"]
-                or rel["raw_var_args"] != 0 or rel["ok_fc_refs"] != rel["total_fc_refs"]):
+                or rel["raw_var_args"] != 0 or rel["ok_fc_refs"] != rel["total_fc_refs"]
+                or zc["io_offsets_ge_4gib"] != 0):
             raise SystemExit(1)
 
 

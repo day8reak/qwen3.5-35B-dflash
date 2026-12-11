@@ -12,4 +12,8 @@ g++ -std=c++17 "$root/pytorch/cpro/check_op_schema.cpp" -I"$ASCEND_HOME_PATH/inc
 export TARGET_WEIGHT_CACHE="${TARGET_WEIGHT_CACHE:-$EXPORT_DIR/packed-cache}"
 export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1
 export PYTHONPATH="$TORCH_DELEGATE_SRC"
-exec "$TORCH_PYTHON" "$root/pytorch/export.py" --rows "${1:-64}" --layers "${2:-40}" --mapped-weights
+extra=()
+if [[ -n "${3:-}" ]]; then
+    extra+=(--context "$3")
+fi
+exec "$TORCH_PYTHON" "$root/pytorch/export.py" --rows "${1:-64}" --layers "${2:-40}" --mapped-weights "${extra[@]}"

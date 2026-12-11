@@ -3,11 +3,11 @@ import torch
 
 
 def _meta(x, cos, sin):
-    if (len(x.shape) != 4 or x.shape[0] != 1 or x.shape[1] not in (64, 128, 256)
+    if (len(x.shape) != 4 or x.shape[0] != 1 or x.shape[1] not in (1, 64, 128, 256)
             or x.shape[2] not in (2, 16) or x.shape[3] != 256
             or tuple(cos.shape) != (1, x.shape[1], 64) or sin.shape != cos.shape
             or any(t.dtype != torch.float16 for t in (x, cos, sin))):
-        raise ValueError('Prefill partial RoPE requires FP16 [1,T,2|16,256] and two [1,T,64] tables')
+        raise ValueError('Partial RoPE requires FP16 [1,T,2|16,256] (T in 1/64/128/256) and two [1,T,64] tables')
     return x.new_empty(x.shape)
 
 

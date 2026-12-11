@@ -1,8 +1,8 @@
-"""Verify that both KV head groups are wired through the paged matrix attention."""
+"""Verify that Prefill GQA uses fused X90FlashGqaPrefill feeding X90MergeGqaGateQuant."""
 from collections import Counter
 
 
-def check_paged_gqa(graph, layer_count):
+def check_paged_gqa(graph, layer_count, max_pages=None):
     nodes = {node.name: node for node in graph.op}
 
     def source(edge, kind, port=0):
@@ -12,42 +12,42 @@ def check_paged_gqa(graph, layer_count):
             raise ValueError(f"Expected {kind} output {port} on {edge}")
         return node
 
-    merges = [node for node in graph.op if node.type in ("X90MergeGqa", "X90MergeGqaGateQuant")]
+    merges = [node for node in graph.op if node.type == "X90MergeGqaGateQuant"]
     counts = Counter(node.type for node in graph.op)
-    if (len(merges), counts["X90PackGqa"], counts["X90WindowSoftmax"], counts["AdnFusedInferAttention"]) != (
-            layer_count, 2 * layer_count, 2 * layer_count, 0):
-        raise ValueError("Unexpected number of paged Prefill attention groups")
-
-    if counts["X90GqaWindowQk"] != 2 * layer_count:
-        raise ValueError("Expected a length-aware QK product for every Prefill KV head")
-
-    if counts["X90GqaWindowPv"] != 2 * layer_count:
-        raise ValueError("Expected a length-aware PV product for every Prefill KV head")
+    if (
+        len(merges),
+        counts["X90FlashGqaPrefill"],
+        counts["AdnFusedInferAttention"],
+        counts["X90PackGqa"] + counts["X90GqaWindowQk"] + counts["X90WindowSoftmax"] + counts["X90GqaWindowPv"],
+    ) != (layer_count, layer_count, 0, 0):
+        raise ValueError(
+            f"Unexpected Prefill GQA op counts: merges={len(merges)} flash={counts['X90FlashGqaPrefill']} "
+            f"fia={counts['AdnFusedInferAttention']} legacy="
+            f"{counts['X90PackGqa'] + counts['X90GqaWindowQk'] + counts['X90WindowSoftmax'] + counts['X90GqaWindowPv']}"
+        )
 
     visited = set()
     for merge in merges:
-        expected_inputs = 3 if merge.type == "X90MergeGqaGateQuant" else 2
-        if len(merge.input) != expected_inputs:
-            raise ValueError(f"Expected {expected_inputs} inputs at {merge.name}")
-        group_inputs = []
-        for head, edge in enumerate(merge.input[:2]):
-            pv = source(edge, "X90GqaWindowPv")
-            if len(pv.input) != 3:
-                raise ValueError(f"Expected probability, value and length at {pv.name}")
-            prob = source(pv.input[0], "X90WindowSoftmax")
-            qk = source(prob.input[0], "X90GqaWindowQk")
-            pack = source(qk.input[0], "X90PackGqa")
-            if (source(qk.input[1], "X90PackGqa", 1).name != pack.name or
-                    source(pv.input[1], "X90PackGqa", 2).name != pack.name or
-                    qk.input[2] != pack.input[4] or prob.input[2] != pack.input[4] or
-                    pv.input[2] != pack.input[4] or
-                    pack.attr["head"].i != head or pack.attr["columns"].i != 2048):
-                raise ValueError(f"Mismatched Q/K/V, length or head at {merge.name}")
-            group_inputs.append((tuple(pack.input), prob.input[1]))
-            for operator in (pack, qk, prob, pv):
-                if operator.name in visited:
-                    raise ValueError(f"Unexpected sharing of {operator.name} between heads or layers")
-                visited.add(operator.name)
-        if group_inputs[0] != group_inputs[1]:
-            raise ValueError(f"Query groups use different query, caches, mask or page table at {merge.name}")
+        if len(merge.input) != 3:
+            raise ValueError(f"Expected 3 inputs at {merge.name}, got {len(merge.input)}")
+        flash0 = source(merge.input[0], "X90FlashGqaPrefill", 0)
+        flash1 = source(merge.input[1], "X90FlashGqaPrefill", 1)
+        if flash0.name != flash1.name:
+            raise ValueError(f"Mismatched X90FlashGqaPrefill producer at {merge.name}")
+        if flash0.name in visited:
+            raise ValueError(f"Unexpected sharing of {flash0.name} between layers")
+        visited.add(flash0.name)
+        if len(flash0.input) != 6:
+            raise ValueError(f"Expected 6 inputs at {flash0.name}, got {len(flash0.input)}")
+        eff = nodes[flash0.input[5].rsplit(":", 1)[0]]
+        if eff.name != "effective_length" or eff.type != "Data":
+            raise ValueError(f"{flash0.name} lost its effective_length Data input: {eff.name} ({eff.type})")
+        if max_pages is not None:
+            k_src = nodes[flash0.input[1].rsplit(":", 1)[0]]
+            v_src = nodes[flash0.input[2].rsplit(":", 1)[0]]
+            if k_src.type != "X90PagedCacheUpdate" or v_src.type != "X90PagedCacheUpdate":
+                raise ValueError(f"{flash0.name} K/V producers must be X90PagedCacheUpdate, got {k_src.type}/{v_src.type}")
+            p_dims = tuple(flash0.input_desc[3].shape.dim)
+            if p_dims and p_dims != (1, max_pages):
+                raise ValueError(f"{flash0.name} pages dims {p_dims} != expected (1, {max_pages})")
     return len(merges)

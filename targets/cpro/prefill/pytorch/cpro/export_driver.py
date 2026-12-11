@@ -8,6 +8,10 @@ from unittest.mock import patch
 
 from contextlib import ExitStack
 def export(args):
+    if getattr(args, 'context', None) is not None:
+        if args.context < 64 or args.context > 131072 or (args.context % 32) != 0:
+            raise ValueError(f'Unsupported --context {args.context}: expected multiple of 32 in [64, 131072]')
+        os.environ['KV_CACHE_MAX_LEN'] = str(args.context)
     base = Path(__file__).resolve().parents[1]
     model_dir = Path(os.environ['HF_CHECKPOINT']).resolve(strict=True)
     quant_dir = Path(os.environ['W4_CHECKPOINT']).resolve(strict=True)

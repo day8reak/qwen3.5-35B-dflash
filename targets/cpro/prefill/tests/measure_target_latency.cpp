@@ -20,15 +20,23 @@ static double Ms(Clock::time_point a, Clock::time_point b)
 
 int main(int argc, char** argv)
 {
-    if (argc != 6) {
-        std::cerr << "Usage: measure_target_latency prefill.omc prefill-weights decode.omc decode-weights prompt1024.i32\n";
+    if (argc < 6 || argc > 8) {
+        std::cerr << "Usage: measure_target_latency prefill.omc prefill-weights decode.omc decode-weights prompt.i32 [prompt_len] [max_new_tokens]\n";
         return 2;
     }
     try {
-        std::array<int32_t, 1024> prompt;
-        std::ifstream input(argv[5], std::ios::binary);
-        if (!input.read(reinterpret_cast<char*>(prompt.data()), sizeof(prompt)) || input.peek() != EOF)
-            throw std::runtime_error("Expected 1024 prompt tokens");
+        std::ifstream input(argv[5], std::ios::binary | std::ios::ate);
+        const auto bytes = input.tellg();
+        if (bytes <= 0 || (bytes % static_cast<std::streamoff>(sizeof(int32_t))) != 0)
+            throw std::runtime_error("Expected little-endian int32 prompt tokens");
+        std::vector<int32_t> seed(static_cast<std::size_t>(bytes) / sizeof(int32_t));
+        input.seekg(0);
+        if (!input.read(reinterpret_cast<char*>(seed.data()), bytes))
+            throw std::runtime_error("Cannot read prompt tokens");
+        const std::size_t prompt_len = (argc >= 7) ? static_cast<std::size_t>(std::stoul(argv[6])) : seed.size();
+        const std::size_t max_new = (argc >= 8) ? static_cast<std::size_t>(std::stoul(argv[7])) : 200;
+        std::vector<int32_t> prompt(prompt_len);
+        for (std::size_t i = 0; i < prompt_len; ++i) prompt[i] = seed[i % seed.size()];
         lm::Sampler sampler(model::kVocabulary);
         std::vector<lm::TokenId> output;
         std::vector<Clock::time_point> emitted;
@@ -49,14 +57,17 @@ int main(int argc, char** argv)
             prefill_ready = Clock::now();
             for (std::size_t off = 0; off < prompt.size(); off += width) {
                 const int valid = static_cast<int>(std::min<std::size_t>(width, prompt.size() - off));
-                prefill.Forward(prompt.data() + off, valid);
+                const bool last_chunk = (off + static_cast<std::size_t>(valid) >= prompt.size());
+                prefill.Forward(prompt.data() + off, valid, 1, last_chunk);
             }
             sample(prefill);
         }
-        if (!ended()) {
+        if (!ended() && output.size() < max_new) {
             model::TargetGraph decode(argv[3], argv[4], 1, request);
             decode_ready = Clock::now();
-            while (output.size() < 200 && !ended()) {
+            const std::size_t limit = std::min<std::size_t>(
+                max_new, static_cast<std::size_t>(decode.Context()) - prompt.size() + 1);
+            while (output.size() < limit && !ended()) {
                 const auto token = static_cast<int32_t>(output.back());
                 decode.Forward(&token, 1);
                 sample(decode);

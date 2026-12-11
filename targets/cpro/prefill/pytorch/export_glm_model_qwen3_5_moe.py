@@ -388,9 +388,11 @@ def export_air(
     block_size = 32 if segment == 'cpro' else 128
     topK = 16
 
-    # Create dummy inputs
+    # Create dummy inputs. Both Prefill (X90FlashGqaPrefill) and Decode (FlashDecodeCube) derive
+    # causal/active bounds on-chip from allQLen (+ effective_length) and do not consume attention_mask.
     input_ids = torch.ones([batch, seq_len], dtype=torch.int32).to(hf_model_device)
-    attention_mask = torch.ones([1, 1, seq_len, max_seq_len], dtype=torch.float32).to(hf_model_device) * float('-inf')
+    mask_cols = 1 if (segment == 'cpro' and seq_len in (1, 64, 128, 256)) else max_seq_len
+    attention_mask = torch.ones([1, 1, seq_len, mask_cols], dtype=torch.float32).to(hf_model_device) * float('-inf')
     position_ids = torch.arange(0, seq_len, dtype=torch.int32).unsqueeze(0).to(hf_model_device)
 
     past_key_values = create_past_key_values(num_hidden_layers, config, hf_model_device, block_size=block_size)

@@ -14,11 +14,19 @@ constexpr int kContext = 2048;
 constexpr int kPrefillWidth = 64;
 constexpr int kAutoRows = 0;
 
-// One request owns both banks across graph loads. Only a successful Run commits a bank.
+// One request owns state banks across graph loads. Only a successful Run commits a bank.
+// GQA KV caches may alias bank 0 into bank 1 (in-place paged update, controlled by
+// RequestState::inplace_gqa_kv or env CPRO_INPLACE_GQA_KV=0|1) to halve KV RAM and skip copies.
 struct RequestState {
     std::array<std::vector<Tensor>, 2> banks;
     std::size_t committed = 0;
     int length = 0;
+    int context = 0;
+    bool inplace_gqa_kv = true;
+    // Set true whenever CPU writes state buffers (initial memset or cross-context memcpy)
+    // so the next Forward() runs with cache_status=0 (flush CPU -> DDR) before switching to
+    // NPU-resident cache_status=2 on subsequent runs.
+    bool cpu_dirty = true;
 };
 
 class TargetGraph {
@@ -29,11 +37,16 @@ public:
     TargetGraph(const TargetGraph&) = delete;
     TargetGraph& operator=(const TargetGraph&) = delete;
     int Rows() const { return rows_; }
-    void Forward(const int32_t* tokens, int valid, int32_t pad_token = 1);
+    int Context() const { return context_; }
+    int Layers() const { return layers_; }
+    void Forward(const int32_t* tokens, int valid, int32_t pad_token = 1, bool sync_states_to_cpu = false);
     hiai::INDTensorBuffer& Logits() const { return *outputs_.front(); }
 
 private:
     int rows_;
+    int context_ = kContext;
+    int layers_ = 40;
+    int mask_cols_ = 0;
     RequestState& request_;
     std::shared_ptr<hiai::IBuiltModel> model_;
     std::shared_ptr<hiai::IModelManager> manager_;
