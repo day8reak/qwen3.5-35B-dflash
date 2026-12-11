@@ -1,4 +1,4 @@
-# Multi-Width (T64 / T128 / T256) Target Prefill 生产源码包（T256 1.65s / T128 2.04s）与 Kirin 9030 复用说明
+# Multi-Width (T64 / T128 / T256) Target Prefill 生产源码包（T256 1.65s / T128 2.04s / T64 2.80s）与 Kirin 9030 复用说明
 
 本目录为 Qwen3.5-35B-A3B（40 层）统一多宽度分块 Prefill（支持 **T64 / T128 / T256**，三档共用同一份源码与 `17.34 GiB` 外置权重，仅保留 **24 个活跃 Prefill 自定义算子族**）的最新生产源码包，覆盖从 PyTorch 源码 → TorchAir AIR → 自定义算子编译 → GE 9.3.0 `> 5 GiB` 外置权重编译与 OMC 审计 → 原版 `cann-local-lm` 板端推理与多轮确定性验收的完整可复现链路。生产包不含转换好的 OMC 模型或部署权重。
 
@@ -23,16 +23,15 @@
 | 上一版多宽度 T64 (`cand40-t64-v3`) | `3,106.3 / 3,049.4 / 3,052.3` | `3,052.3` | `4.00×` | `2,871.11` | `853` | `6.07 GiB` |
 | 上一版多宽度 T128 (`cand40-t128`) | `2,376.2 / 2,346.8 / 2,382.6` | `2,376.2` | `5.13×` | `2,254.39` | `853` | `6.61 GiB` |
 | 上一版多宽度 T256 (`cand40-t256`) | `1,938.3 / 1,945.9 / 1,951.6` | `1,946.0` | `6.27×` | `1,885.56` | `853` | `6.48 GiB` |
+| **本版 T64 (`cand40-v3-t64`)** | `2,810.3 / 2,802.3 / 2,757.1` | **`2,802.3`** | **`4.35×`** | **`2,578.39`** | **`814`** | `5.99 GiB` |
 | **本版 T128 (`cand40-v3-t128`)** | `2,038.1 / 2,073.4 / 2,044.4` | **`2,044.4`** | **`5.97×`** | **`1,943.28`** | **`814`** | `6.57 GiB` |
 | **本版 T256 (`cand40-v3-t256`)** | `1,652.1 / 1,647.1 / 1,625.5` | **`1,647.1`** | **`7.40×`** | **`1,573.50`** | **`814`** | `6.54 GiB` |
-
-> 注：本版 T64 在 4 层全门禁上已实测 `Proj40 = 2,963.14 ms`（较上版 4L `3,264.41 ms` 下降 `-301.3 ms`）并通过 `T64 == T128 == T256` 全量逐位一致性校验；40 层 T64 实测数字待全量 40L 回归完成后补充更新。
 
 - **40L T256 设备侧主要算子拆解（`1,573.50 ms`，4 chunks 共 `3,256` tasks）**：
   `X90ExpertUpQuant 538.22 ms`（`34.2%`）、`X90QLinearFp32Token 246.92 ms`（`15.7%`）、`X90RoutedGmmFp32 244.69 ms`（`15.6%`）、`X90FloatGateGdr 161.66 ms`（`10.3%`）、`X90PrefillGdnQkv 59.68 ms`（`3.8%`）、`X90ExpertSumGatedResidualRmsQuant 43.95 ms`（`2.8%`，156 calls）、`X90GdnGateQuant 40.61 ms`、`X90WindowSoftmax 31.95 ms`、`X90MoeInputProjections 28.28 ms`、`X90MainRouter 5.32 ms`。
 - **精度与零随机性多轮确定性验收**：
   - **4 层 39 遍真机确定性压测**：T64 / T128 / T256 三档在 `1024tok`（各 5 遍）、`pad65 p1`（各 5 遍）、`pad65 p33`（各 3 遍）上完整 `logits.f32` 与全部 8 份状态均 **100% 逐位一致**（`bit_equal=True, max_abs=0`），且 `T64 == T128 == T256` 逐位相等。
-  - **40 层验收（T256 / T128）**：3 轮 `1024+200` 贪婪解码 `passes_deterministic=True`（首 token `248068`，Decode `11.5–12.2 tok/s`）；65-token 推理重复 3 轮 `pad1` 及 `pad1 vs pad33` 全部 4 个解码步完整 248,320 维 FP32 logits 均 **`eq=True, max_abs=0`**；对照 R2 参考 **`4/4` `top1` 一致**（`cos = 0.9944–0.9964`）。
+  - **40 层跨宽度逐位一致（T64 / T128 / T256）**：三档共享完全字节一致的 `17.34 GiB` 权重，3 轮 `1024+200` 贪婪解码 **200/200 token 完全一致**（`passes_deterministic=True`，首 token `248068`，Decode `11.4–12.2 tok/s`）；65-token 推理重复 3 轮 `pad1` 及 `pad1 vs pad33` 全部 4 个解码步完整 248,320 维 FP32 logits 均 **`eq=True, max_abs=0`**，且三档之间 `T64 == T128 == T256` 4 步逐位相等；对照 R2 参考 **`4/4` `top1` 一致**（`cos = 0.9944–0.9964`）。
 
 ## 3. 核心优化内容（仅保留最新 24 个活跃 Prefill 算子族）
 
@@ -112,7 +111,7 @@ cmake --build "$BUILD" --target generate measure_target_latency capture_padding_
 sh run_target.sh "$PREFILL_OMC" "$PREFILL_WEIGHTS" "$DECODE_OMC" "$DECODE_WEIGHTS" "$PROMPT_I32" 200 > generation.log
 python3 decode_output.py "$TOKENIZER_JSON" generation.log
 
-# 2) 1024-token 无 profiling 实测计时（X90 参考：T256 ~1.65s / T128 ~2.04s）
+# 2) 1024-token 无 profiling 实测计时（X90 参考：T256 ~1.65s / T128 ~2.04s / T64 ~2.80s）
 export LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export LD_PRELOAD="/system/lib64/platformsdk/libintl_util.z.so${LD_PRELOAD:+:$LD_PRELOAD}"
 unset X90_PROFILE_DIR CANN_LM_PROFILE_PREFILL CANN_LM_PROFILE_DECODE CANN_LM_X90_PROFILE_DIR CANN_LM_X90_PROFILE HIAI_PROFILING
