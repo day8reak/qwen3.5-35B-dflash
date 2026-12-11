@@ -18,7 +18,7 @@
 #   SKIP_PACK               Set to 1 to skip zero-delta packing and only emit weight_sha256.txt (e.g. T=8 reusing T=16 weights)
 set -eo pipefail
 
-TARGET="${1:?usage: build_vopt6.sh <draft6|commit16|commit8|dhead|block16|block8|half0_16|half1_16|half0_8|half1_8>}"
+TARGET="${1:?usage: build_vopt6.sh <draft6|commit16|commit8|dhead|block16|block8|block16_v7|half0_16|half1_16|half0_8|half1_8|part0_16|part1_16|part2_16>}"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../../../.." && pwd)"
@@ -84,6 +84,40 @@ case "$TARGET" in
     export ASCEND_CUSTOM_OPP_PATH="${VOPT_OPP:?Set VOPT_OPP}"
     CACHE_DIR="$R/atc-op-cache-vopt6"
     EXPORT_CMD=("$FRONTEND_PYTHON" -u "$SCRIPT_DIR/export_vopt6.py" verify_block --block 0 --rows 8)
+    ;;
+  block16_v7)
+    OUT_DIR="$R/vopt7-t16_block0"
+    NAME="t16_block0_v7"
+    export ASCEND_CUSTOM_OPP_PATH="${VOPT_OPP:?Set VOPT_OPP}"
+    CACHE_DIR="$R/atc-op-cache-vopt6"
+    EXPORT_CMD=("$FRONTEND_PYTHON" -u "$SCRIPT_DIR/export_vopt6.py" verify_block_v7 --block 0 --rows 16)
+    ;;
+  part0_16)
+    OUT_DIR="$R/vopt7-t16_part0"
+    NAME="t16_part0"
+    USE_PATCHED_GE=1
+    ZERO_DELTA_SUBDIR="vopt7-t16_part0"
+    export ASCEND_CUSTOM_OPP_PATH="${VOPT_OPP:?Set VOPT_OPP}"
+    CACHE_DIR="$R/atc-op-cache-vopt6"
+    EXPORT_CMD=("$FRONTEND_PYTHON" -u "$SCRIPT_DIR/export_vopt6.py" verify_part0 --rows 16)
+    ;;
+  part1_16)
+    OUT_DIR="$R/vopt7-t16_part1"
+    NAME="t16_part1"
+    USE_PATCHED_GE=1
+    ZERO_DELTA_SUBDIR="vopt7-t16_part1"
+    export ASCEND_CUSTOM_OPP_PATH="${VOPT_OPP:?Set VOPT_OPP}"
+    CACHE_DIR="$R/atc-op-cache-vopt6"
+    EXPORT_CMD=("$FRONTEND_PYTHON" -u "$SCRIPT_DIR/export_vopt6.py" verify_part1 --rows 16)
+    ;;
+  part2_16)
+    OUT_DIR="$R/vopt7-t16_part2"
+    NAME="t16_part2"
+    USE_PATCHED_GE=1
+    ZERO_DELTA_SUBDIR="vopt7-t16_part2"
+    export ASCEND_CUSTOM_OPP_PATH="${VOPT_OPP:?Set VOPT_OPP}"
+    CACHE_DIR="$R/atc-op-cache-vopt6"
+    EXPORT_CMD=("$FRONTEND_PYTHON" -u "$SCRIPT_DIR/export_vopt6.py" verify_part2 --rows 16)
     ;;
   half0_16)
     OUT_DIR="$R/vopt6-t16_half0"

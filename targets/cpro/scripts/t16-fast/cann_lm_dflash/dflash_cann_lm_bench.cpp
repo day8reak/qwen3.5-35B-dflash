@@ -12,9 +12,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +25,8 @@
 #include <fcntl.h>
 #include <fstream>
 #include <memory>
+#include <mutex>
+#include <sched.h>
 #include <stdexcept>
 #include <string>
 #include <sys/mman.h>
@@ -42,6 +46,41 @@ constexpr int kContext = 2048;
 constexpr int kHidden = 2048;
 constexpr int kDFlashFeatLayers[8] = { 1, 6, 11, 16, 22, 27, 32, 37 };
 constexpr int kT16BlockFeatIdx[10] = { 0, 1, 2, -1, 3, 4, 5, -1, 6, 7 };
+
+void PinToBigCores() {
+    const char* no_pin = std::getenv("DFLASH_NO_PIN");
+    if (no_pin && std::atoi(no_pin) != 0) return;
+    long max_khz = 0;
+    std::vector<std::pair<int, long>> freqs;
+    for (int cpu = 0; cpu < CPU_SETSIZE; cpu++) {
+        std::string p = "/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/cpufreq/cpuinfo_max_freq";
+        std::ifstream f(p);
+        long khz = 0;
+        if (f >> khz && khz > 0) {
+            freqs.push_back({cpu, khz});
+            if (khz > max_khz) max_khz = khz;
+        }
+    }
+    if (freqs.empty() || max_khz <= 0) return;
+    const long thresh = (max_khz * 95) / 100;
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    int n_big = 0;
+    uint64_t bitmask = 0;
+    for (const auto& kv : freqs) {
+        if (kv.second >= thresh) {
+            CPU_SET(kv.first, &mask);
+            if (kv.first < 64) bitmask |= (1ULL << kv.first);
+            n_big++;
+        }
+    }
+    if (n_big > 0 && n_big < static_cast<int>(freqs.size())) {
+        if (sched_setaffinity(0, sizeof(mask), &mask) == 0) {
+            std::printf("INFO cpu_affinity=BIG_CORES (cores=%d/%zu max_khz=%ld mask=0x%llx)\n",
+                        n_big, freqs.size(), max_khz, static_cast<unsigned long long>(bitmask));
+        }
+    }
+}
 
 void Require(bool cond, const std::string& msg) {
     if (!cond) {
@@ -124,6 +163,38 @@ struct CpuEmbed {
     const float* s = nullptr;
     size_t w_bytes = 0;
     size_t s_bytes = 0;
+
+    static bool FileReadable(const std::string& p) {
+        struct stat st {};
+        return !p.empty() && stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+    }
+
+    void InitAuto(const std::string& board_root) {
+        const char* emb_w_env = std::getenv("DFLASH_EMBED_WEIGHT");
+        const char* emb_s_env = std::getenv("DFLASH_EMBED_SCALE");
+        if (emb_w_env && *emb_w_env && emb_s_env && *emb_s_env) {
+            Init(emb_w_env, emb_s_env);
+            return;
+        }
+        const std::vector<std::pair<std::string, std::string>> cands = {
+            { board_root + "/embed/qwen3_5_moe_embdedding_weight.bin", board_root + "/embed/qwen3_5_moe_embdedding_scale.bin" },
+            { board_root + "/embed/qwen3_5_moe_embedding_weight.bin",  board_root + "/embed/qwen3_5_moe_embedding_scale.bin" },
+            { board_root + "/../embed/qwen3_5_moe_embdedding_weight.bin", board_root + "/../embed/qwen3_5_moe_embdedding_scale.bin" },
+            { board_root + "/../embed/qwen3_5_moe_embedding_weight.bin",  board_root + "/../embed/qwen3_5_moe_embedding_scale.bin" },
+            { board_root + "/qwen3_5_moe_embdedding_weight.bin", board_root + "/qwen3_5_moe_embdedding_scale.bin" },
+            { "/data/local/weights/Qwen3.5-35B-A3B_quant_4bit/qwen3_5_moe_embdedding_weight.bin",
+              "/data/local/weights/Qwen3.5-35B-A3B_quant_4bit/qwen3_5_moe_embdedding_scale.bin" },
+        };
+        for (const auto& c : cands) {
+            if (FileReadable(c.first) && FileReadable(c.second)) {
+                Init(c.first, c.second);
+                return;
+            }
+        }
+        Require(false,
+                "CPU embedding weights not found! Place qwen3_5_moe_embdedding_{weight,scale}.bin under " +
+                board_root + "/embed/ or set DFLASH_EMBED_WEIGHT & DFLASH_EMBED_SCALE (see export_cpu_embed.py).");
+    }
 
     void Init(const std::string& wpath, const std::string& spath) {
         int fd1 = open(wpath.c_str(), O_RDONLY);
@@ -534,20 +605,55 @@ struct VerifyBreakdown {
 };
 
 struct StagedT16Verify {
-    int mode = 0; // 0=10x4L, 1=SINGLE_40L_OMC, 2=TWO_20L_OMC
+    int mode = 0; // 0=10x4L, 1=SINGLE_40L_OMC, 2=TWO_20L_OMC, 3=THREE_OMC_INLINE_GDN (12L+16L+12L)
     int win = 16; // 16 or 8
     bool mask_is_fp16 = false;
     bool use_cm30 = false;
     LmModel full40;
     LmModel half0, half1;
+    LmModel part0, part1, part2;
     LmModel embed16;
     LmModel blk[10];
     LmModel head16;
     LmModel cm30[2];
     LmModel cm20[2][2];
     int commit_parity = 0;
+    int inline_prev_count = 0;
+    int inline_state_ip_mode = -1; // -1=probe, 1=INPLACE(state_out==state_in), 0=SWAP
+    bool sync_cpu_commit = false;
+    bool static_fd_copy = false;
+    // Persistent 4-thread worker pool for async Conv+KV+StaticFD commit (zero per-round pthread_create!)
+    std::thread bg_th[4];
+    double bg_cpu_ms[4] = {0, 0, 0, 0};
+    std::mutex bg_mu;
+    std::condition_variable bg_cv;
+    std::condition_variable bg_done_cv;
+    std::atomic<int> bg_done_cnt{4};
+    uint64_t bg_epoch = 0;
+    int32_t bg_start = 0;
+    int32_t bg_count = 0;
+    bool bg_stop = false;
+    bool bg_pool_started = false;
+    bool bg_active = false;
+    // Prebuilt static Tensor vectors for mode==3 (zero per-round vector alloc / shared_ptr churn!)
+    std::vector<Tensor> v7_in_p1;
+    std::vector<Tensor> v7_in_p2;
+    std::vector<Tensor> v7_out_ip[3];
+
+    LmModel* PartModel(int b) { return (b < 3) ? &part0 : (b < 7 ? &part1 : &part2); }
+    const LmModel* PartModel(int b) const { return (b < 3) ? &part0 : (b < 7 ? &part1 : &part2); }
+    int PartLocalBlk(int b) const { return (b < 3) ? b : (b < 7 ? (b - 3) : (b - 7)); }
+    size_t PartInBase(int b) const { return (b < 7) ? 6u : 7u; }
+    size_t PartOutBase(int b) const { return (b < 7) ? 3u : 4u; }
 
     Tensor& StateTensor(int b, int s) {
+        if (mode == 3) {
+            size_t base = PartInBase(b) + static_cast<size_t>(PartLocalBlk(b)) * 17u;
+            if (s < 6) {
+                return PartModel(b)->inputs[base + static_cast<size_t>(s / 2) * 5u + static_cast<size_t>(s & 1)];
+            }
+            return PartModel(b)->inputs[base + 15u + static_cast<size_t>(s - 6)];
+        }
         if (mode == 2) {
             return (b < 5) ? half0.inputs[5u + static_cast<size_t>(b) * 8u + static_cast<size_t>(s)]
                            : half1.inputs[6u + static_cast<size_t>(b - 5) * 8u + static_cast<size_t>(s)];
@@ -562,6 +668,10 @@ struct StagedT16Verify {
     }
 
     const Tensor& BundleTensor(int b, size_t sub) const {
+        if (mode == 3) {
+            size_t base = PartOutBase(b) + static_cast<size_t>(PartLocalBlk(b)) * 17u;
+            return PartModel(b)->outputs[base + sub];
+        }
         if (mode == 2) {
             return (b < 5) ? half0.outputs[5u + static_cast<size_t>(b) * 17u + sub]
                            : half1.outputs[6u + static_cast<size_t>(b - 5) * 17u + sub];
@@ -606,13 +716,18 @@ struct StagedT16Verify {
         const char* win_env = std::getenv("DFLASH_VERIFY_WINDOW");
         int want_win = (win_env && *win_env) ? std::atoi(win_env) : 0;
 
+        std::string p0_16 = root + "/" + dir_prefix + "-t16_part0/t16_part0.omc";
+        std::string p1_16 = root + "/" + dir_prefix + "-t16_part1/t16_part1.omc";
+        std::string p2_16 = root + "/" + dir_prefix + "-t16_part2/t16_part2.omc";
         std::string h0_16 = root + "/" + dir_prefix + "-t16_half0/t16_half0.omc";
         std::string h1_16 = root + "/" + dir_prefix + "-t16_half1/t16_half1.omc";
         std::string h0_8  = root + "/" + dir_prefix + "-t8_half0/t8_half0.omc";
         std::string h1_8  = root + "/" + dir_prefix + "-t8_half1/t8_half1.omc";
         std::string full_dir = root + "/" + dir_prefix + "-t16_full40";
 
-        if ((want_win == 8 || (want_win == 0 && !HasOmc(h0_16))) && HasOmc(h0_8) && HasOmc(h1_8)) {
+        if ((want_win == 16 || want_win == 0) && HasOmc(p0_16) && HasOmc(p1_16) && HasOmc(p2_16)) {
+            mode = 3; win = 16;
+        } else if ((want_win == 8 || (want_win == 0 && !HasOmc(h0_16))) && HasOmc(h0_8) && HasOmc(h1_8)) {
             mode = 2; win = 8;
         } else if ((want_win == 16 || want_win == 0) && HasOmc(h0_16) && HasOmc(h1_16)) {
             mode = 2; win = 16;
@@ -620,6 +735,32 @@ struct StagedT16Verify {
             mode = 1; win = 16;
         } else {
             mode = 0; win = 16;
+        }
+
+        if (mode == 3) {
+            use_cm30 = false;
+            total += part0.Load(root + "/" + dir_prefix + "-t16_part0", "t16_part0");
+            total += part1.Load(root + "/" + dir_prefix + "-t16_part1", "t16_part1");
+            total += part2.Load(root + "/" + dir_prefix + "-t16_part2", "t16_part2");
+            Require(part0.inputs.size() == 57u && part0.outputs.size() == 54u,
+                    "part0 I/O mismatch: in=" + std::to_string(part0.inputs.size()) + " out=" + std::to_string(part0.outputs.size()));
+            Require(part1.inputs.size() == 74u && part1.outputs.size() == 71u,
+                    "part1 I/O mismatch: in=" + std::to_string(part1.inputs.size()) + " out=" + std::to_string(part1.outputs.size()));
+            Require(part2.inputs.size() == 58u && part2.outputs.size() == 55u,
+                    "part2 I/O mismatch: in=" + std::to_string(part2.inputs.size()) + " out=" + std::to_string(part2.outputs.size()));
+            mask_is_fp16 = (part0.inputs[3]->GetSize() == 16u * kContext * 2u);
+            inline_prev_count = 0;
+            inline_state_ip_mode = -1;
+            const char* sc_env = std::getenv("DFLASH_SYNC_COMMIT");
+            sync_cpu_commit = (sc_env && std::atoi(sc_env) != 0);
+            const char* sf_env = std::getenv("DFLASH_STATIC_FD");
+            static_fd_copy = (sf_env && std::atoi(sf_env) != 0);
+            commit_parity = 0;
+            BuildV7Views();
+            StartBgPool();
+            std::printf("INFO verify_mode=THREE_OMC_INLINE_GDN (win=16 12L+16L+12L zero-commit-omc commit=%s static_fd=%d mask=%s)\n",
+                        sync_cpu_commit ? "sync-4T" : "async-4T-pool", static_fd_copy ? 1 : 0, mask_is_fp16 ? "FP16" : "FP32");
+            return total;
         }
 
         // PRELOAD commit OMC BEFORE Verify OMCs (uses contiguous ION while plenty is free!)
@@ -733,7 +874,23 @@ struct StagedT16Verify {
                         for (int j = 0; j < count; j++) dst[keep + j] = proj[static_cast<size_t>(j) * 8192u + ch];
                     }
                 }
-                conv_t->SetCacheStatus(0);
+                if (mode == 3 && static_fd_copy) {
+                    // Copy ONLY `count` rows of cur_{key,decay,ranks} -> static prev_{key,decay,ranks}
+                    // so ZERO NN_Tensor* DMA FDs ever change between rounds (eliminates hiaiserver SMMU remap)!
+                    LmModel* pm = PartModel(b);
+                    size_t ib = PartInBase(b) + static_cast<size_t>(PartLocalBlk(b)) * 17u + static_cast<size_t>(l) * 5u;
+                    size_t ob = PartOutBase(b) + static_cast<size_t>(PartLocalBlk(b)) * 17u + static_cast<size_t>(l) * 5u;
+                    const size_t cnt = static_cast<size_t>(count);
+                    std::memcpy(pm->inputs[ib + 2u]->GetData(), pm->outputs[ob + 2u]->GetData(), cnt * 2048u * 2u);
+                    std::memcpy(pm->inputs[ib + 3u]->GetData(), pm->outputs[ob + 3u]->GetData(), cnt * 32u * 4u);
+                    uint8_t* dst_r = static_cast<uint8_t*>(pm->inputs[ib + 4u]->GetData());
+                    const uint8_t* src_r = static_cast<const uint8_t*>(pm->outputs[ob + 4u]->GetData());
+                    const size_t head_stride = 16u * 128u * 4u;
+                    const size_t copy_bytes = cnt * 128u * 4u;
+                    for (size_t vh = 0; vh < 32u; vh++) {
+                        std::memcpy(dst_r + vh * head_stride, src_r + vh * head_stride, copy_bytes);
+                    }
+                }
             }
             Tensor& ak_t = StateTensor(b, 6);
             Tensor& av_t = StateTensor(b, 7);
@@ -753,8 +910,6 @@ struct StagedT16Verify {
                     std::memcpy(av + pbase + static_cast<size_t>(g) * (32u * 16u), sv + static_cast<size_t>(g) * 16u, 32u);
                 }
             }
-            ak_t->SetCacheStatus(0);
-            av_t->SetCacheStatus(0);
             int f = kT16BlockFeatIdx[b];
             if (out_feats_interleaved && f >= 0) {
                 const uint16_t* src = nullptr;
@@ -871,6 +1026,182 @@ struct StagedT16Verify {
         bd.commit_ms += tot_ms;
     }
 
+    void BuildV7Views() {
+        v7_in_p1.resize(74);
+        v7_in_p1[0] = part0.outputs[0]; // hidden
+        v7_in_p1[1] = part0.inputs[1];  // pos
+        v7_in_p1[2] = part0.inputs[2];  // eff
+        v7_in_p1[3] = part0.inputs[3];  // mask
+        v7_in_p1[4] = part0.inputs[4];  // qlen
+        v7_in_p1[5] = part0.inputs[5];  // prev_count
+        for (size_t s = 6; s < 74; s++) v7_in_p1[s] = part1.inputs[s];
+
+        v7_in_p2.resize(58);
+        v7_in_p2[0] = part1.outputs[0]; // hidden
+        v7_in_p2[1] = part0.inputs[0];  // ids
+        v7_in_p2[2] = part0.inputs[1];  // pos
+        v7_in_p2[3] = part0.inputs[2];  // eff
+        v7_in_p2[4] = part0.inputs[3];  // mask
+        v7_in_p2[5] = part0.inputs[4];  // qlen
+        v7_in_p2[6] = part0.inputs[5];  // prev_count
+        for (size_t s = 7; s < 58; s++) v7_in_p2[s] = part2.inputs[s];
+
+        auto buildOutIp = [](const LmModel& part, int n_blocks, size_t in_base, size_t out_base, std::vector<Tensor>& dst) {
+            dst = part.outputs;
+            for (int bl = 0; bl < n_blocks; bl++) {
+                for (int l = 0; l < 3; l++) {
+                    size_t off_in  = in_base  + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + 1u;
+                    size_t off_out = out_base + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + 1u;
+                    dst[off_out] = part.inputs[off_in];
+                }
+            }
+        };
+        buildOutIp(part0, 3, 6u, 3u, v7_out_ip[0]);
+        buildOutIp(part1, 4, 6u, 3u, v7_out_ip[1]);
+        buildOutIp(part2, 3, 7u, 4u, v7_out_ip[2]);
+    }
+
+    void StartBgPool() {
+        if (bg_pool_started) return;
+        bg_stop = false;
+        bg_epoch = 0;
+        bg_done_cnt.store(4, std::memory_order_relaxed);
+        static constexpr int kRanges[4][2] = {{0, 3}, {3, 6}, {6, 8}, {8, 10}};
+        for (int i = 0; i < 4; i++) {
+            int b0 = kRanges[i][0], b1 = kRanges[i][1];
+            bg_th[i] = std::thread([this, i, b0, b1]() {
+                uint64_t my_epoch = 0;
+                for (;;) {
+                    int32_t st = 0, cnt = 0;
+                    {
+                        std::unique_lock<std::mutex> lk(bg_mu);
+                        bg_cv.wait(lk, [this, my_epoch]() { return bg_stop || bg_epoch > my_epoch; });
+                        if (bg_stop) return;
+                        my_epoch = bg_epoch;
+                        st = bg_start;
+                        cnt = bg_count;
+                    }
+                    CpuCommitRange(b0, b1, st, cnt, nullptr, 0, bg_cpu_ms[i]);
+                    if (bg_done_cnt.fetch_add(1, std::memory_order_acq_rel) == 3) {
+                        std::lock_guard<std::mutex> lk(bg_mu);
+                        bg_done_cv.notify_one();
+                    }
+                }
+            });
+        }
+        bg_pool_started = true;
+    }
+
+    void StopBgPool() {
+        WaitBgCommit(nullptr);
+        if (!bg_pool_started) return;
+        {
+            std::lock_guard<std::mutex> lk(bg_mu);
+            bg_stop = true;
+        }
+        bg_cv.notify_all();
+        for (int i = 0; i < 4; i++) {
+            if (bg_th[i].joinable()) bg_th[i].join();
+        }
+        bg_pool_started = false;
+    }
+
+    void WaitBgCommit(VerifyBreakdown* bd = nullptr) {
+        if (!bg_active) return;
+        auto tw0 = Clock::now();
+        if (bg_done_cnt.load(std::memory_order_acquire) < 4) {
+            std::unique_lock<std::mutex> lk(bg_mu);
+            bg_done_cv.wait(lk, [this]() { return bg_done_cnt.load(std::memory_order_acquire) == 4; });
+        }
+        double wait_ms = Ms(tw0, Clock::now());
+        bg_active = false;
+        if (bd) {
+            double max_cpu = std::max({bg_cpu_ms[0], bg_cpu_ms[1], bg_cpu_ms[2], bg_cpu_ms[3]});
+            bd->cm_cpu_ms += max_cpu;
+            bd->commit_ms += wait_ms;
+            bd->cm_calls++;
+        }
+    }
+
+    void ResetInlineState() {
+        WaitBgCommit(nullptr);
+        inline_prev_count = 0;
+    }
+
+    void CopyFeatsV7(int32_t count, uint16_t* out_feats_interleaved, int feat_row_offset) const {
+        if (!out_feats_interleaved) return;
+        // GE deduplicates feat_L11 == part0.outputs[0] and feat_L27 == part1.outputs[0].
+        // Only write rows [0..count-1] directly into dinc new_ctx (unused rows stay finite, never read by DraftCacheWrite).
+        const Tensor* fts[8] = {
+            &part0.outputs[1], &part0.outputs[2], &part0.outputs[0],
+            &part1.outputs[1], &part1.outputs[2], &part1.outputs[0],
+            &part2.outputs[2], &part2.outputs[3]
+        };
+        for (int f = 0; f < 8; f++) {
+            const uint16_t* src = static_cast<const uint16_t*>((*fts[f])->GetData());
+            for (int r = 0; r < count; r++) {
+                std::memcpy(out_feats_interleaved + static_cast<size_t>(feat_row_offset + r) * 16384u + static_cast<size_t>(f) * kHidden,
+                            src + static_cast<size_t>(r) * kHidden, kHidden * 2u);
+            }
+        }
+    }
+
+    void LaunchBgCommitV7(int32_t start, int32_t count) {
+        bg_done_cnt.store(0, std::memory_order_relaxed);
+        {
+            std::lock_guard<std::mutex> lk(bg_mu);
+            bg_start = start;
+            bg_count = count;
+            bg_epoch++;
+        }
+        bg_active = true;
+        bg_cv.notify_all();
+    }
+
+    void RunPartV7(int part_idx, LmModel& part, const std::vector<Tensor>& in_t, int n_blocks, size_t in_base, size_t out_base) {
+        if (inline_state_ip_mode != 0) {
+            hiai::Status st = part.mgr->Run(in_t, v7_out_ip[part_idx]);
+            if (st == hiai::SUCCESS) {
+                if (inline_state_ip_mode == -1) {
+                    inline_state_ip_mode = 1;
+                    std::printf("INFO verify_gdn_state_mode=INPLACE (zero 30MiB GDN state swap via cann-local-lm)\n");
+                }
+                return;
+            }
+            std::printf("INFO verify_gdn_state_mode=INPLACE_FAILED(st=%d) -> fallback to SWAP\n", static_cast<int>(st));
+            inline_state_ip_mode = 0;
+        }
+        Require(part.mgr->Run(in_t, part.outputs) == hiai::SUCCESS, "partV7 Run failed");
+        for (int bl = 0; bl < n_blocks; bl++) {
+            for (int l = 0; l < 3; l++) {
+                size_t off_in  = in_base  + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + 1u;
+                size_t off_out = out_base + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + 1u;
+                std::swap(part.inputs[off_in], part.outputs[off_out]);
+            }
+        }
+        BuildV7Views();
+    }
+
+    void SwapPrevCurGdnV7() {
+        auto swapPart = [](LmModel& part, std::vector<Tensor>& out_ip, int n_blocks, size_t in_base, size_t out_base) {
+            for (int bl = 0; bl < n_blocks; bl++) {
+                for (int l = 0; l < 3; l++) {
+                    for (size_t k = 2u; k <= 4u; k++) { // key, decay, ranks
+                        size_t off_in  = in_base  + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + k;
+                        size_t off_out = out_base + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + k;
+                        std::swap(part.inputs[off_in], part.outputs[off_out]);
+                        out_ip[off_out] = part.outputs[off_out];
+                    }
+                }
+            }
+        };
+        swapPart(part0, v7_out_ip[0], 3, 6u, 3u);
+        swapPart(part1, v7_out_ip[1], 4, 6u, 3u);
+        swapPart(part2, v7_out_ip[2], 3, 7u, 4u);
+        for (size_t s = 6; s < 74; s++) v7_in_p1[s] = part1.inputs[s];
+        for (size_t s = 7; s < 58; s++) v7_in_p2[s] = part2.inputs[s];
+    }
+
     void RunVerifyStep(
         const int32_t* ids,
         const int32_t* pos,
@@ -883,6 +1214,58 @@ struct StagedT16Verify {
         int feat_row_offset,
         VerifyBreakdown& bd
     ) {
+        if (mode == 3) {
+            // Join background 4T Conv+KV commit launched during previous round's 6L Draft (~0.00 ms wait!)
+            WaitBgCommit(&bd);
+
+            auto tc0 = Clock::now();
+            size_t id_bytes = 16u * 4u;
+            size_t mask_bytes = 16u * kContext * (mask_is_fp16 ? 2u : 4u);
+            int32_t pcnt = inline_prev_count;
+            TensorWrite(part0.inputs[0], ids, id_bytes);
+            TensorWrite(part0.inputs[1], pos, id_bytes);
+            TensorWrite(part0.inputs[2], &eff, 2u);
+            if (mask_buf != part0.inputs[3]->GetData()) {
+                TensorWrite(part0.inputs[3], mask_buf, mask_bytes);
+            }
+            TensorWrite(part0.inputs[4], &qlen, 8u);
+            TensorWrite(part0.inputs[5], &pcnt, 4u);
+            bd.copy_ms += Ms(tc0, Clock::now());
+
+            auto tb0 = Clock::now();
+            RunPartV7(0, part0, part0.inputs, 3, 6u, 3u);
+            auto tb1 = Clock::now();
+            RunPartV7(1, part1, v7_in_p1, 4, 6u, 3u);
+            auto tb2 = Clock::now();
+            RunPartV7(2, part2, v7_in_p2, 3, 7u, 4u);
+            auto tb3 = Clock::now();
+
+            double p0ms = Ms(tb0, tb1);
+            double p1ms = Ms(tb1, tb2);
+            double p2ms = Ms(tb2, tb3);
+            bd.blocks_ms += (p0ms + p1ms + p2ms);
+            bd.block_each_ms[0] += p0ms;
+            bd.block_each_ms[1] += p1ms;
+            bd.block_each_ms[2] += p2ms;
+
+            TensorRead(part2.outputs[0], &out_consumed, 4u);
+            TensorRead(part2.outputs[1], &out_following, 4u);
+            Require(out_consumed >= 1 && out_consumed <= eff, "Invalid verify consumed count");
+
+            // Synchronously copy ONLY the 8 feature planes (consumed rows, ~130 KB -> direct into dinc new_ctx!)
+            auto tcf0 = Clock::now();
+            CopyFeatsV7(out_consumed, out_feats_interleaved, feat_row_offset);
+            if (!static_fd_copy) SwapPrevCurGdnV7();
+            inline_prev_count = out_consumed;
+            if (sync_cpu_commit) {
+                LaunchBgCommitV7(pos[0], out_consumed);
+                WaitBgCommit(&bd);
+            } else {
+                LaunchBgCommitV7(pos[0], out_consumed);
+                bd.commit_ms += Ms(tcf0, Clock::now());
+            }
+            return;
+        }
         if (mode == 2) {
             auto tc0 = Clock::now();
             size_t id_bytes = static_cast<size_t>(win) * 4u;
@@ -1011,8 +1394,9 @@ struct StagedT16Verify {
             for (int i = 0; i < win; i++) blk_pos[i] = cur_pos + offset + i;
             const void* mptr = nullptr;
             if (mask_is_fp16) {
-                BuildVerifyMaskFP16(mask_f16_buf, win, cur_pos + offset, wlen);
-                mptr = mask_f16_buf;
+                uint16_t* mdst = (mode == 3) ? static_cast<uint16_t*>(part0.inputs[3]->GetData()) : mask_f16_buf;
+                BuildVerifyMaskFP16(mdst, win, cur_pos + offset, wlen);
+                mptr = mdst;
             } else {
                 BuildT16Mask(mask_f32_buf, cur_pos + offset, wlen);
                 mptr = mask_f32_buf;
@@ -1072,6 +1456,16 @@ struct StagedT16Verify {
     }
 
     void Unload() {
+        StopBgPool();
+        v7_in_p1.clear();
+        v7_in_p2.clear();
+        for (int i = 0; i < 3; i++) v7_out_ip[i].clear();
+        if (mode == 3) {
+            part2.Unload();
+            part1.Unload();
+            part0.Unload();
+            return;
+        }
         if (mode == 2) {
             half1.Unload();
             half0.Unload();
@@ -1093,12 +1487,14 @@ struct StagedT16Verify {
 };
 
 // Draft KV execution via cann-local-lm: auto-probe INPLACE (zero copyFull), fallback to SWAP
-void RunDraftStep(LmModel& dinc, const size_t di_cache[12], int& kv_mode) {
+void RunDraftStep(LmModel& dinc, const size_t di_cache[12], std::vector<Tensor>& dinc_out_ip, int& kv_mode) {
     if (kv_mode != 0) {
-        std::vector<Tensor> out_t(13);
-        out_t[0] = dinc.outputs[0];
-        for (size_t c = 0; c < 12; c++) out_t[1 + c] = dinc.inputs[di_cache[c]];
-        hiai::Status st = dinc.mgr->Run(dinc.inputs, out_t);
+        if (dinc_out_ip.size() != 13u) {
+            dinc_out_ip.resize(13);
+            dinc_out_ip[0] = dinc.outputs[0];
+            for (size_t c = 0; c < 12; c++) dinc_out_ip[1 + c] = dinc.inputs[di_cache[c]];
+        }
+        hiai::Status st = dinc.mgr->Run(dinc.inputs, dinc_out_ip);
         if (st == hiai::SUCCESS) {
             if (kv_mode == -1) {
                 kv_mode = 1;
@@ -1191,13 +1587,8 @@ int RunEvalBatch(int argc, char** argv) {
     std::printf("ENGINE cann-local-lm eval-batch (total=%d range=[%d,%d) max_gen=%d batch_size=%d verify=%s)\n",
                 total_items, start_idx, end_idx, max_gen_arg, batch_size, verify_prefix.c_str());
 
-    const char* emb_w_env = std::getenv("DFLASH_EMBED_WEIGHT");
-    const char* emb_s_env = std::getenv("DFLASH_EMBED_SCALE");
     CpuEmbed ce;
-    ce.Init(
-        (emb_w_env && *emb_w_env) ? emb_w_env : "/data/local/weights/Qwen3.5-35B-A3B_quant_4bit/qwen3_5_moe_embdedding_weight.bin",
-        (emb_s_env && *emb_s_env) ? emb_s_env : "/data/local/weights/Qwen3.5-35B-A3B_quant_4bit/qwen3_5_moe_embdedding_scale.bin"
-    );
+    ce.InitAuto(board_root);
 
     std::vector<uint16_t> rope_cos((kContext + 32u) * 128u);
     std::vector<uint16_t> rope_sin((kContext + 32u) * 128u);
@@ -1243,11 +1634,14 @@ int RunEvalBatch(int argc, char** argv) {
     std::vector<float> mask64_buf(64u * kContext);
     std::vector<float> mask16_buf(16u * kContext);
     std::vector<uint16_t> mask16_f16(16u * kContext);
-    std::vector<uint16_t> noise_emb(16u * kHidden);
     std::vector<uint16_t> ctx_chunk(16u * 16384u);
-    for (int r = 1; r < 16; r++) std::memcpy(noise_emb.data() + static_cast<size_t>(r) * kHidden, mask_emb, kHidden * 2u);
 
     int draft_kv_mode = -1;
+    std::vector<Tensor> dinc_out_ip;
+    std::vector<Tensor> in_dh = { dinc.outputs[0] };
+    uint16_t* di_noise_ptr = static_cast<uint16_t*>(dinc.inputs[di_noise_emb]->GetData());
+    uint16_t* di_ctx_ptr   = static_cast<uint16_t*>(dinc.inputs[di_new_ctx]->GetData());
+    for (int r = 1; r < 16; r++) std::memcpy(di_noise_ptr + static_cast<size_t>(r) * kHidden, mask_emb, kHidden * 2u);
     int batch_num = 0;
     auto all_t0 = Clock::now();
     size_t done_count = 0, total_emitted_all = 0, total_rounds_all = 0, total_accepted_all = 0, total_proposals_all = 0;
@@ -1363,6 +1757,7 @@ int RunEvalBatch(int argc, char** argv) {
                     Require(hdr[0] == static_cast<uint32_t>(q), "snap q_idx mismatch");
                     uint32_t plen = hdr[1];
                     uint32_t used_pages = hdr[3];
+                    verify.ResetInlineState();
                     for (int b = 0; b < 10; b++) {
                         for (int s = 0; s < 8; s++) {
                             const Tensor& dst = verify.StateTensor(b, s);
@@ -1404,14 +1799,12 @@ int RunEvalBatch(int argc, char** argv) {
                         int32_t st = dc * 16;
                         int32_t vl = std::min<int32_t>(16, static_cast<int32_t>(plen) - st);
                         int32_t tot = st + vl;
-                        if (vl < 16) std::memset(ctx_chunk.data(), 0, 16u * 16384u * 2u);
-                        std::memcpy(ctx_chunk.data(), pfeats.data() + static_cast<size_t>(st) * 16384u,
+                        if (vl < 16) std::memset(di_ctx_ptr, 0, 16u * 16384u * 2u);
+                        std::memcpy(di_ctx_ptr, pfeats.data() + static_cast<size_t>(st) * 16384u,
                                     static_cast<size_t>(vl) * 16384u * 2u);
-                        if (dc == n_dchunks - 1) ce.LookupRow(first_token, noise_emb.data());
-                        else std::memset(noise_emb.data(), 0, kHidden * 2u);
+                        if (dc == n_dchunks - 1) ce.LookupRow(first_token, di_noise_ptr);
+                        else std::memset(di_noise_ptr, 0, kHidden * 2u);
 
-                        TensorWrite(dinc.inputs[di_new_ctx],   ctx_chunk.data(), 16u * 16384u * 2u);
-                        TensorWrite(dinc.inputs[di_noise_emb], noise_emb.data(), 16u * kHidden * 2u);
                         TensorWrite(dinc.inputs[di_ctx_cos],   rope_cos.data() + static_cast<size_t>(st) * 128u, 16u * 128u * 2u);
                         TensorWrite(dinc.inputs[di_ctx_sin],   rope_sin.data() + static_cast<size_t>(st) * 128u, 16u * 128u * 2u);
                         TensorWrite(dinc.inputs[di_noise_cos], rope_cos.data() + static_cast<size_t>(tot) * 128u, 16u * 128u * 2u);
@@ -1419,7 +1812,7 @@ int RunEvalBatch(int argc, char** argv) {
                         TensorWrite(dinc.inputs[di_ctx_start], &st, 4u);
                         TensorWrite(dinc.inputs[di_ctx_valid], &vl, 4u);
                         TensorWrite(dinc.inputs[di_total_ctx], &tot, 4u);
-                        RunDraftStep(dinc, di_cache, draft_kv_mode);
+                        RunDraftStep(dinc, di_cache, dinc_out_ip, draft_kv_mode);
                     }
                     draft_prime_ms = Ms(pr0, Clock::now());
                     pfeats.clear();
@@ -1429,6 +1822,7 @@ int RunEvalBatch(int argc, char** argv) {
                     int32_t cur_pos = static_cast<int32_t>(plen);
                     int32_t pending_start = cur_pos, pending_valid = 0;
                     VerifyBreakdown q_vbd;
+                    uint16_t* round_ctx_dst = (verify.mode == 3) ? di_ctx_ptr : ctx_chunk.data();
 
                     auto lp0 = Clock::now();
                     while (!hit_eos && static_cast<int>(emitted.size()) < q_max_gen && cur_pos <= kContext - 16) {
@@ -1438,9 +1832,10 @@ int RunEvalBatch(int argc, char** argv) {
                         auto dt0 = Clock::now();
                         if (rounds > 0) {
                             int32_t tot = pending_start + pending_valid;
-                            ce.LookupRow(anchor, noise_emb.data());
-                            TensorWrite(dinc.inputs[di_new_ctx],   ctx_chunk.data(), 16u * 16384u * 2u);
-                            TensorWrite(dinc.inputs[di_noise_emb], noise_emb.data(), 16u * kHidden * 2u);
+                            ce.LookupRow(anchor, di_noise_ptr);
+                            if (verify.mode != 3) {
+                                TensorWrite(dinc.inputs[di_new_ctx], ctx_chunk.data(), 16u * 16384u * 2u);
+                            }
                             TensorWrite(dinc.inputs[di_ctx_cos],   rope_cos.data() + static_cast<size_t>(pending_start) * 128u, 16u * 128u * 2u);
                             TensorWrite(dinc.inputs[di_ctx_sin],   rope_sin.data() + static_cast<size_t>(pending_start) * 128u, 16u * 128u * 2u);
                             TensorWrite(dinc.inputs[di_noise_cos], rope_cos.data() + static_cast<size_t>(tot) * 128u, 16u * 128u * 2u);
@@ -1448,9 +1843,8 @@ int RunEvalBatch(int argc, char** argv) {
                             TensorWrite(dinc.inputs[di_ctx_start], &pending_start, 4u);
                             TensorWrite(dinc.inputs[di_ctx_valid], &pending_valid, 4u);
                             TensorWrite(dinc.inputs[di_total_ctx], &tot, 4u);
-                            RunDraftStep(dinc, di_cache, draft_kv_mode);
+                            RunDraftStep(dinc, di_cache, dinc_out_ip, draft_kv_mode);
                         }
-                        std::vector<Tensor> in_dh = { dinc.outputs[0] };
                         Require(dhead.mgr->Run(in_dh, dhead.outputs) == hiai::SUCCESS, "dhead Run failed");
                         int32_t dtop[16];
                         TensorRead(dhead.outputs[0], dtop, sizeof(dtop));
@@ -1461,7 +1855,7 @@ int RunEvalBatch(int argc, char** argv) {
                         auto vt0 = Clock::now();
                         verify.RunSpeculativeRound(
                             anchor, dtop, cur_pos, eff_len, rem,
-                            mask16_buf.data(), mask16_f16.data(), ctx_chunk.data(),
+                            mask16_buf.data(), mask16_f16.data(), round_ctx_dst,
                             emitted, /*check_eos=*/true, hit_eos,
                             consumed, accepted, following, win_calls, q_vbd);
                         sum_verify_ms += Ms(vt0, Clock::now());
@@ -1550,6 +1944,7 @@ int RunEvalBatch(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     std::setbuf(stdout, nullptr);
+    PinToBigCores();
     if (argc >= 2 && std::strcmp(argv[1], "eval-batch") == 0) {
         return RunEvalBatch(argc, argv);
     }
@@ -1573,13 +1968,8 @@ int main(int argc, char** argv) {
         Require(static_cast<bool>(pf.read(reinterpret_cast<char*>(prompt.data()), sizeof(prompt))), "read input1024.bin");
     }
 
-    const char* emb_w_env = std::getenv("DFLASH_EMBED_WEIGHT");
-    const char* emb_s_env = std::getenv("DFLASH_EMBED_SCALE");
     CpuEmbed ce;
-    ce.Init(
-        (emb_w_env && *emb_w_env) ? emb_w_env : "/data/local/weights/Qwen3.5-35B-A3B_quant_4bit/qwen3_5_moe_embdedding_weight.bin",
-        (emb_s_env && *emb_s_env) ? emb_s_env : "/data/local/weights/Qwen3.5-35B-A3B_quant_4bit/qwen3_5_moe_embdedding_scale.bin"
-    );
+    ce.InitAuto(board_root);
 
     std::vector<uint16_t> rope_cos((kContext + 32u) * 128u);
     std::vector<uint16_t> rope_sin((kContext + 32u) * 128u);
@@ -1680,6 +2070,7 @@ int main(int argc, char** argv) {
     StagedT16Verify verify;
     double verify_load_ms = verify.Load(board_root, verify_prefix);
     auto wr_t0 = Clock::now();
+    verify.ResetInlineState();
     for (int b = 0; b < 10; b++) {
         for (int s = 0; s < 8; s++) {
             int idx = b * 8 + s;
@@ -1713,22 +2104,24 @@ int main(int argc, char** argv) {
     }
     for (size_t c = 0; c < 12; c++) TensorZero(dinc.inputs[di_cache[c]]);
 
-    std::vector<uint16_t> noise_emb(16u * kHidden);
     std::vector<uint16_t> ctx_chunk(16u * 16384u);
     std::vector<float> mask16_buf(16u * kContext);
     std::vector<uint16_t> mask16_f16(16u * kContext);
-    for (int r = 1; r < 16; r++) std::memcpy(noise_emb.data() + static_cast<size_t>(r) * kHidden, mask_emb, kHidden * 2u);
+    uint16_t* di_noise_ptr = static_cast<uint16_t*>(dinc.inputs[di_noise_emb]->GetData());
+    uint16_t* di_ctx_ptr   = static_cast<uint16_t*>(dinc.inputs[di_new_ctx]->GetData());
+    for (int r = 1; r < 16; r++) std::memcpy(di_noise_ptr + static_cast<size_t>(r) * kHidden, mask_emb, kHidden * 2u);
 
     int draft_kv_mode = -1;
+    std::vector<Tensor> dinc_out_ip;
+    std::vector<Tensor> in_dh = { dinc.outputs[0] };
     auto prime_t0 = Clock::now();
     for (int chunk = 0; chunk < 64; chunk++) {
         int32_t st = chunk * 16;
         int32_t vl = 16;
         int32_t tot = st + 16;
-        if (chunk == 63) ce.LookupRow(first_token, noise_emb.data());
-        else std::memset(noise_emb.data(), 0, kHidden * 2u);
+        if (chunk == 63) ce.LookupRow(first_token, di_noise_ptr);
+        else std::memset(di_noise_ptr, 0, kHidden * 2u);
         TensorWrite(dinc.inputs[di_new_ctx],   prefill_feats.data() + static_cast<size_t>(st) * 16384u, 16u * 16384u * 2u);
-        TensorWrite(dinc.inputs[di_noise_emb], noise_emb.data(), 16u * kHidden * 2u);
         TensorWrite(dinc.inputs[di_ctx_cos],   rope_cos.data() + static_cast<size_t>(st) * 128u, 16u * 128u * 2u);
         TensorWrite(dinc.inputs[di_ctx_sin],   rope_sin.data() + static_cast<size_t>(st) * 128u, 16u * 128u * 2u);
         TensorWrite(dinc.inputs[di_noise_cos], rope_cos.data() + static_cast<size_t>(tot) * 128u, 16u * 128u * 2u);
@@ -1736,7 +2129,7 @@ int main(int argc, char** argv) {
         TensorWrite(dinc.inputs[di_ctx_start], &st, 4u);
         TensorWrite(dinc.inputs[di_ctx_valid], &vl, 4u);
         TensorWrite(dinc.inputs[di_total_ctx], &tot, 4u);
-        RunDraftStep(dinc, di_cache, draft_kv_mode);
+        RunDraftStep(dinc, di_cache, dinc_out_ip, draft_kv_mode);
     }
     double draft_prime_ms = Ms(prime_t0, Clock::now());
     std::printf("DRAFT_PRIME_MS %.3f\n", draft_prime_ms);
@@ -1756,6 +2149,7 @@ int main(int argc, char** argv) {
     double sum_verify_ms = 0.0;
     VerifyBreakdown ver_bd;
     bool dummy_eos = false;
+    uint16_t* round_ctx_dst = (verify.mode == 3) ? di_ctx_ptr : ctx_chunk.data();
 
     auto loop_t0 = Clock::now();
     while (static_cast<int>(emitted_tokens.size()) < max_gen) {
@@ -1767,9 +2161,10 @@ int main(int argc, char** argv) {
         double dcore_ms = 0.0;
         if (rounds > 0) {
             int32_t tot = pending_start + pending_valid;
-            ce.LookupRow(anchor, noise_emb.data());
-            TensorWrite(dinc.inputs[di_new_ctx],   ctx_chunk.data(), 16u * 16384u * 2u);
-            TensorWrite(dinc.inputs[di_noise_emb], noise_emb.data(), 16u * kHidden * 2u);
+            ce.LookupRow(anchor, di_noise_ptr);
+            if (verify.mode != 3) {
+                TensorWrite(dinc.inputs[di_new_ctx], ctx_chunk.data(), 16u * 16384u * 2u);
+            }
             TensorWrite(dinc.inputs[di_ctx_cos],   rope_cos.data() + static_cast<size_t>(pending_start) * 128u, 16u * 128u * 2u);
             TensorWrite(dinc.inputs[di_ctx_sin],   rope_sin.data() + static_cast<size_t>(pending_start) * 128u, 16u * 128u * 2u);
             TensorWrite(dinc.inputs[di_noise_cos], rope_cos.data() + static_cast<size_t>(tot) * 128u, 16u * 128u * 2u);
@@ -1777,12 +2172,11 @@ int main(int argc, char** argv) {
             TensorWrite(dinc.inputs[di_ctx_start], &pending_start, 4u);
             TensorWrite(dinc.inputs[di_ctx_valid], &pending_valid, 4u);
             TensorWrite(dinc.inputs[di_total_ctx], &tot, 4u);
-            RunDraftStep(dinc, di_cache, draft_kv_mode);
+            RunDraftStep(dinc, di_cache, dinc_out_ip, draft_kv_mode);
             dcore_ms = Ms(dt0, Clock::now());
             sum_draft_core_ms += dcore_ms;
         }
         auto dh0 = Clock::now();
-        std::vector<Tensor> in_dh = { dinc.outputs[0] };
         Require(dhead.mgr->Run(in_dh, dhead.outputs) == hiai::SUCCESS, "dhead Run failed");
         int32_t dtop[16];
         TensorRead(dhead.outputs[0], dtop, sizeof(dtop));
@@ -1801,7 +2195,7 @@ int main(int argc, char** argv) {
         auto vt0 = Clock::now();
         verify.RunSpeculativeRound(
             anchor, dtop, cur_pos, eff_len, rem,
-            mask16_buf.data(), mask16_f16.data(), ctx_chunk.data(),
+            mask16_buf.data(), mask16_f16.data(), round_ctx_dst,
             emitted_tokens, /*check_eos=*/false, dummy_eos,
             consumed, accepted, following, win_calls, ver_bd);
         double verify_ms = Ms(vt0, Clock::now());

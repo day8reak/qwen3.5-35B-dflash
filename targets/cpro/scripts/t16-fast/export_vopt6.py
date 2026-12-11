@@ -66,6 +66,13 @@ OP_SPECS = [
     ("X90Chunk16ReplayRanks", [("key",), ("value",), ("log_decay",), ("beta",), ("initial",), ("count",), ("ranks",)], [
         ("state", torch.float16, lambda a: [32, 128, 128]),
     ]),
+    ("X90Chunk16ReplayAndPredictRanks", [
+        ("query",), ("key",), ("value",), ("log_decay",), ("beta",), ("initial",), ("count",),
+        ("prev_key",), ("prev_log_decay",), ("prev_ranks",), ("prev_count",)], [
+        ("core", torch.float16, lambda a: [a[0].shape[0], 4096]),
+        ("ranks", torch.float32, lambda a: [32, a[0].shape[0], 128]),
+        ("state_out", torch.float16, lambda a: [32, 128, 128]),
+    ]),
     ("X90VerifyGdnGateQuant", [("core",), ("gamma",), ("gate",)], [
         ("codes", torch.int8, lambda a: list(a[0].shape)),
         ("scales", torch.float32, lambda a: [a[0].shape[0]]),
@@ -276,6 +283,93 @@ class VerifyLayersBase(torch.nn.Module):
                 feat_outs.append(hidden)
         return hidden, feat_outs, bundles
 
+    def run_layers_v7(self, hidden, position_ids, valid, prev_valid, start, mask, allqlen, states):
+        """Inline fused GDN commit + predict (X90Chunk16ReplayAndPredictRanks): zero commit_gdn30 OMC!
+        Per GDN layer:
+          inputs[5]  = (conv_in[1,1,8192,4], state_in[1,32,128,128], prev_k[M,2048], prev_decay[M,32], prev_ranks[32,M,128])
+          outputs[5] = (proj[M,8192], state_out[1,32,128,128], cur_k[M,2048], cur_decay[M,32], cur_ranks[32,M,128])
+        Per GQA layer:
+          inputs[2]  = (k_cache[64,32,32,16], v_cache[64,32,32,16])
+          outputs[2] = (k_new[M,512], v_new[M,512])
+        """
+        M = self.rows
+        bundles = []
+        feat_outs = []
+        off = 0
+        for layer in range(self.l0, self.l1):
+            prefix = f"target.layers.{layer}"
+            qx, scx = ops.X90VerifyRmsNormQuant(hidden, self.w(prefix + ".input_layernorm.weight"))
+            if layer % 4 != 3:
+                old_conv, old_state, prev_k, prev_d, prev_r = states[off:off + 5]
+                off += 5
+                p = prefix + ".linear_attn"
+                proj = ops.X90DflashBlockLinear(qx, self.w(p + ".in_proj_qkv.weight"), self.s(p + ".in_proj_qkv.weight"), scx)
+                q, k, v = ops.X90VerifyConvSiluQkv(proj, old_conv.reshape(8192, 4), self.w(p + ".conv1d.weight").reshape(8192, 4))
+                b_lin = ops.X90QLinearSmallFp32Token(qx, self.w(p + ".in_proj_b.weight"), self.s(p + ".in_proj_b.weight"), scx)
+                beta = ops.X90Sigmoid(b_lin)
+                a_lin = ops.X90QLinearSmallFp32Group(qx, self.w(p + ".in_proj_a.weight"), self.s(p + ".in_proj_a.weight"), scx)
+                decay = ops.X90GdrDecayFp32(a_lin, self.w(p + ".dt_bias"), getattr(self, f"negative_exp_a_{layer}"))
+                core, ranks, new_state = ops.X90Chunk16ReplayAndPredictRanks(
+                    q, k, v, decay, beta, old_state.reshape(32, 128, 128), valid,
+                    prev_k.reshape(M, 2048), prev_d.reshape(M, 32), prev_r.reshape(32, M, 128), prev_valid)
+                gate = ops.X90DflashBlockLinear(qx, self.w(p + ".in_proj_z.weight"), self.s(p + ".in_proj_z.weight"), scx)
+                qg, scg = ops.X90VerifyGdnGateQuant(core, self.w(p + ".norm.weight"), gate)
+                mixed = ops.X90DflashBlockLinear(qg, self.w(p + ".out_proj.weight"), self.s(p + ".out_proj.weight"), scg)
+                bundles.extend((proj, new_state.reshape(1, 32, 128, 128), k, decay, ranks))
+            else:
+                old0, old1 = states[off:off + 2]
+                off += 2
+                p = prefix + ".self_attn"
+                qg_proj = ops.X90DflashBlockLinear(qx, self.w(p + ".q_proj.weight"), self.s(p + ".q_proj.weight"), scx)
+                q, gate = ops.X90VerifyQueryGateNormRope(qg_proj, self.w(p + ".q_norm.weight"), position_ids, self.rope_cosine, self.rope_sine)
+                k_raw = ops.X90QLinearSmallFp32Token(qx, self.w(p + ".k_proj.weight"), self.s(p + ".k_proj.weight"), scx)
+                k = ops.X90VerifyHeadNormRope(k_raw, self.w(p + ".k_norm.weight"), position_ids, self.rope_cosine, self.rope_sine)
+                v = ops.X90QLinearSmallFp32Token(qx, self.w(p + ".v_proj.weight"), self.s(p + ".v_proj.weight"), scx)
+                ctx = ops.X90VerifyFlatAttentionV3(q, old0, old1, k, v, mask, self.pages, start, valid, allqlen)
+                qc, scc = ops.X90VerifyGateMulQuant(ctx, gate)
+                mixed = ops.X90DflashBlockLinear(qc, self.w(p + ".o_proj.weight"), self.s(p + ".o_proj.weight"), scc)
+                bundles.extend((k, v))
+
+            hidden = hidden + mixed
+            mp = prefix + ".mlp"
+            mq, msc, sh_gate = ops.X90VerifyRmsNormQuantGate(
+                hidden, self.w(prefix + ".post_attention_layernorm.weight"), self.w(mp + ".shared_expert_gate.weight").reshape(2048))
+            sh_q, sh_sc, r_logits = ops.X90VerifyMoeInputProj(
+                mq, msc,
+                self.w(mp + ".shared_expert.gate_proj.weight"), self.s(mp + ".shared_expert.gate_proj.weight"),
+                self.w(mp + ".shared_expert.up_proj.weight"), self.s(mp + ".shared_expert.up_proj.weight"),
+                self.w(mp + ".gate.weight"), self.s(mp + ".gate.weight"))
+            r_scores, r_ids = ops.X90MainRouter(r_logits)
+            eq, esc = ops.X90VerifyRoutedUpQuant(
+                mq, self.w(mp + ".experts.gate_up_proj"), self.s(mp + ".experts.gate_up_proj"), r_ids, msc)
+            sh_out = ops.X90QLinearSmallFp32Token(
+                sh_q, self.w(mp + ".shared_expert.down_proj.weight"), self.s(mp + ".shared_expert.down_proj.weight"), sh_sc)
+            hidden = ops.X90VerifyRoutedDownSum(
+                eq, self.w(mp + ".experts.down_proj"), self.s(mp + ".experts.down_proj"),
+                r_ids, esc, r_scores, sh_out, sh_gate, hidden)
+            if layer in FEATURE_LAYERS:
+                feat_outs.append(hidden)
+        return hidden, feat_outs, bundles
+
+
+def make_v7_state_inputs(l0: int, l1: int, M: int):
+    ins = []
+    for layer in range(l0, l1):
+        if layer % 4 != 3:
+            ins.extend([
+                torch.zeros(1, 1, 8192, 4, dtype=torch.float16),
+                torch.zeros(1, 32, 128, 128, dtype=torch.float16),
+                torch.zeros(M, 2048, dtype=torch.float16),
+                torch.zeros(M, 32, dtype=torch.float32),
+                torch.zeros(32, M, 128, dtype=torch.float32),
+            ])
+        else:
+            ins.extend([
+                torch.zeros(64, 32, 32, 16, dtype=torch.float16),
+                torch.zeros(64, 32, 32, 16, dtype=torch.float16),
+            ])
+    return ins
+
 
 def make_state_inputs(l0: int, l1: int):
     ins = []
@@ -295,7 +389,10 @@ def make_state_inputs(l0: int, l1: int):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("kind", choices=["commit_gdn30", "draft_w4_head", "verify_block", "verify_half0", "verify_half1"])
+    ap.add_argument("kind", choices=[
+        "commit_gdn30", "draft_w4_head", "verify_block", "verify_half0", "verify_half1",
+        "verify_block_v7", "verify_part0", "verify_part1", "verify_part2",
+    ])
     ap.add_argument("--rows", type=int, default=16, choices=[8, 16])
     ap.add_argument("--block", type=int, default=0)
     ap.add_argument("--name", default="")
@@ -311,10 +408,18 @@ def main():
         name = "draft_w4_head"
     elif args.kind == "verify_block":
         name = f"{tag}_block{args.block}"
+    elif args.kind == "verify_block_v7":
+        name = f"{tag}_block{args.block}_v7"
     elif args.kind == "verify_half0":
         name = f"{tag}_half0"
-    else:
+    elif args.kind == "verify_half1":
         name = f"{tag}_half1"
+    elif args.kind == "verify_part0":
+        name = f"{tag}_part0"
+    elif args.kind == "verify_part1":
+        name = f"{tag}_part1"
+    else:
+        name = f"{tag}_part2"
 
     torch.utils.rename_privateuse1_backend("npu")
     torch.utils.generate_methods_for_privateuse1_backend(for_tensor=True, for_module=False, for_packed_sequence=False)
@@ -422,7 +527,7 @@ def main():
         ]
         use_ext = True
 
-    else:  # verify_half1
+    elif args.kind == "verify_half1":
         class VerifyHalf1(VerifyLayersBase):
             def __init__(self):
                 super().__init__(20, 40, M, with_embed=False, with_head=True)
@@ -451,6 +556,133 @@ def main():
             torch.zeros(M, 2048, dtype=torch.float16),
             torch.full((1,), 1024 + M, dtype=torch.int64),
             *make_state_inputs(20, 40),
+        ]
+        use_ext = True
+
+    elif args.kind == "verify_block_v7":
+        l0, l1 = args.block * 4, args.block * 4 + 4
+
+        class VerifyBlockV7(VerifyLayersBase):
+            def __init__(self):
+                super().__init__(l0, l1, M, with_embed=False, with_head=False)
+
+            def forward(self, hidden, position_ids, effective_length, mask, allqlen, prev_count, *in_states):
+                xs = ops.entry([hidden, position_ids, effective_length, mask, allqlen, prev_count, *in_states])
+                hidden, position_ids, effective_length, mask, allqlen, prev_count = xs[:6]
+                valid = effective_length.reshape(1).to(torch.int32)
+                pvalid = prev_count.reshape(1)
+                pos = position_ids.reshape(M)
+                start = ops.X90FirstInt32(pos)
+                hidden, feat_outs, bundles = self.run_layers_v7(
+                    hidden.reshape(M, 2048), pos, valid, pvalid, start, mask.reshape(M, 2048), allqlen.reshape(1), xs[6:])
+                return (hidden, *feat_outs, *bundles)
+
+        model = VerifyBlockV7().eval()
+        inputs = [
+            torch.zeros(M, 2048, dtype=torch.float16),
+            torch.arange(1024, 1024 + M, dtype=torch.int32),
+            torch.full((1,), M, dtype=torch.int16),
+            torch.zeros(M, 2048, dtype=torch.float16),
+            torch.full((1,), 1024 + M, dtype=torch.int64),
+            torch.zeros(1, dtype=torch.int32),
+            *make_v7_state_inputs(l0, l1, M),
+        ]
+        use_ext = True
+
+    elif args.kind == "verify_part0":
+        class VerifyPart0(VerifyLayersBase):
+            def __init__(self):
+                super().__init__(0, 12, M, with_embed=True, with_head=False)
+
+            def forward(self, input_ids, position_ids, effective_length, mask, allqlen, prev_count, *in_states):
+                xs = ops.entry([input_ids, position_ids, effective_length, mask, allqlen, prev_count, *in_states])
+                input_ids, position_ids, effective_length, mask, allqlen, prev_count = xs[:6]
+                valid = effective_length.reshape(1).to(torch.int32)
+                pvalid = prev_count.reshape(1)
+                pos = position_ids.reshape(M)
+                start = ops.X90FirstInt32(pos)
+                hidden = ops.X90EmbedDequant(
+                    self.w("target.embed_tokens.weight"),
+                    self.s("target.embed_tokens.weight"),
+                    input_ids.reshape(M),
+                ).reshape(M, 2048)
+                hidden, feat_outs, bundles = self.run_layers_v7(
+                    hidden, pos, valid, pvalid, start, mask.reshape(M, 2048), allqlen.reshape(1), xs[6:])
+                # 57 in / 55 out: hidden + 3 feats (L1,6,11) + 9*5 + 3*2
+                return (hidden, *feat_outs, *bundles)
+
+        model = VerifyPart0().eval()
+        inputs = [
+            torch.zeros(M, dtype=torch.int32),
+            torch.arange(1024, 1024 + M, dtype=torch.int32),
+            torch.full((1,), M, dtype=torch.int16),
+            torch.zeros(M, 2048, dtype=torch.float16),
+            torch.full((1,), 1024 + M, dtype=torch.int64),
+            torch.zeros(1, dtype=torch.int32),
+            *make_v7_state_inputs(0, 12, M),
+        ]
+        use_ext = True
+
+    elif args.kind == "verify_part1":
+        class VerifyPart1(VerifyLayersBase):
+            def __init__(self):
+                super().__init__(12, 28, M, with_embed=False, with_head=False)
+
+            def forward(self, hidden, position_ids, effective_length, mask, allqlen, prev_count, *in_states):
+                xs = ops.entry([hidden, position_ids, effective_length, mask, allqlen, prev_count, *in_states])
+                hidden, position_ids, effective_length, mask, allqlen, prev_count = xs[:6]
+                valid = effective_length.reshape(1).to(torch.int32)
+                pvalid = prev_count.reshape(1)
+                pos = position_ids.reshape(M)
+                start = ops.X90FirstInt32(pos)
+                hidden, feat_outs, bundles = self.run_layers_v7(
+                    hidden.reshape(M, 2048), pos, valid, pvalid, start, mask.reshape(M, 2048), allqlen.reshape(1), xs[6:])
+                # 74 in / 72 out: hidden + 3 feats (L16,22,27) + 12*5 + 4*2
+                return (hidden, *feat_outs, *bundles)
+
+        model = VerifyPart1().eval()
+        inputs = [
+            torch.zeros(M, 2048, dtype=torch.float16),
+            torch.arange(1024, 1024 + M, dtype=torch.int32),
+            torch.full((1,), M, dtype=torch.int16),
+            torch.zeros(M, 2048, dtype=torch.float16),
+            torch.full((1,), 1024 + M, dtype=torch.int64),
+            torch.zeros(1, dtype=torch.int32),
+            *make_v7_state_inputs(12, 28, M),
+        ]
+        use_ext = True
+
+    else:  # verify_part2
+        class VerifyPart2(VerifyLayersBase):
+            def __init__(self):
+                super().__init__(28, 40, M, with_embed=False, with_head=True)
+
+            def forward(self, hidden, input_ids, position_ids, effective_length, mask, allqlen, prev_count, *in_states):
+                xs = ops.entry([hidden, input_ids, position_ids, effective_length, mask, allqlen, prev_count, *in_states])
+                hidden, input_ids, position_ids, effective_length, mask, allqlen, prev_count = xs[:7]
+                valid = effective_length.reshape(1).to(torch.int32)
+                pvalid = prev_count.reshape(1)
+                pos = position_ids.reshape(M)
+                start = ops.X90FirstInt32(pos)
+                hidden, feat_outs, bundles = self.run_layers_v7(
+                    hidden.reshape(M, 2048), pos, valid, pvalid, start, mask.reshape(M, 2048), allqlen.reshape(1), xs[7:])
+                qh, tokh = ops.X90VerifyRmsNormQuant(hidden, self.w("target.norm.weight"))
+                top1 = ops.X90VerifyLmHeadArgMax(
+                    qh, self.w("target.lm_head.weight"), self.s("target.lm_head.weight"), tokh)
+                consumed, following = ops.X90VerifyAccept16(top1, input_ids.reshape(M), valid)
+                # 58 in / 55 out: consumed + following + 2 feats (L32,37) + 9*5 + 3*2
+                return (consumed.reshape(1), following.reshape(1), *feat_outs, *bundles)
+
+        model = VerifyPart2().eval()
+        inputs = [
+            torch.zeros(M, 2048, dtype=torch.float16),
+            torch.zeros(M, dtype=torch.int32),
+            torch.arange(1024, 1024 + M, dtype=torch.int32),
+            torch.full((1,), M, dtype=torch.int16),
+            torch.zeros(M, 2048, dtype=torch.float16),
+            torch.full((1,), 1024 + M, dtype=torch.int64),
+            torch.zeros(1, dtype=torch.int32),
+            *make_v7_state_inputs(28, 40, M),
         ]
         use_ext = True
 

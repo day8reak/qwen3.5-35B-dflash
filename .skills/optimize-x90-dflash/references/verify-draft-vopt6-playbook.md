@@ -1,4 +1,4 @@
-# KirinX90 CPro DFlash Verify + Draft 深度优化与真机踩坑手册（vopt5d → vopt6）
+# KirinX90 CPro DFlash Verify + Draft 深度优化与真机踩坑手册（vopt5d → vopt6 → vopt7）
 
 本文档沉淀 Qwen3.5-35B-A3B DFlash（40 层 Target Verify + 6 层 Draft + GDN 前缀提交）在 KirinX90 (`dav-l300`) 上压榨硬件带宽、算子融合、真机流水线安全以及低内存工程编译的全部有效经验与实测记录。
 
@@ -15,6 +15,10 @@
 2. **融合 W4A8 LM Head + 向量化 64-lane 精确 ArgMax (`X90VerifyLmHeadArgMax`)**
    - 直接复用 Target 词表权重（zero-delta 零字节增量），在单算子内完成非停顿 MTE2 权重流式加载 + 64-lane 向量化 exact smallest-index ArgMax，消除独立 `StableArgMax` 以及每轮 `2 × 7.95 MB`（每头读写合计 `15.9 MB`）FP16 logits DDR 往返。
    - **真机实测（`cann-local-lm`）**：`draft_w4_head` 从 `11.15 ms` 降至 **`4.95–5.23 ms`（2.2×）**，同时用于 Target Verify 尾部消除 `X90VerifyLmHead + StableArgMax`。
+
+3. **Draft 注意力 V2 (`X90DraftCacheWrite V2` + `X90DraftIncAttention V2`, `draft6-fast-v5`)**
+   - 将 Draft KV Cache 改为 **head-major 连续排布** `[8, 2048, 128]`（与原 `[1, 2048, 8, 128]` 精确保持 4 MiB 同 ABI），使 `X90DraftIncAttention V2` 可以按 **`TILE=64`**（64-lane 100% SIMD 满载）做**单次连续 16 KB GM→L1 `Nd2Nz` 双缓冲预取**，彻底消除主循环内 `PIPE_ALL` 与逐行分散访存。
+   - **真机实测（`cann-local-lm`）**：`avg_draft_ms` 从 `30.08 ms` 直降至 **`20.33–21.06 ms`（-9.5 ms/轮，core 从 24.8 ms 降至 15.3–15.6 ms）**，`DRAFT_PRIME_MS` 从 `1,203 ms` 压至 **`783–886 ms`**。
 
 ---
 
@@ -47,6 +51,13 @@
    - **MoE 激活专家数红利**：在 256 选 8 的 MoE 架构下，`T=16`（128 个专家槽）每层约激活 ~95 个独立专家，而 `T=8`（64 个专家槽）仅激活 ~55 个独立专家，**直接把 MoE 权重 DRAM 读取量砍掉 ~35–40%**，大幅超过 ~13% 的第二窗触发率。
    - **零额外权重磁盘占用（实测确认）**：`T=8` 与 `T=16` 的 `vopt6` 图生成的 `SubGraph_*.weight` **SHA-256 完全一致**，板端只需软链接复用同一份 16.8 GiB 权重，零增量部署仅需推送 2 份 ~3.5 MB 的 `.omc`。
 
+6. **vopt7 内联融合 GDN Replay+Predict (`X90Chunk16ReplayAndPredictRanks`) + 零 Swap 3-OMC 架构 (`12L+16L+12L`)**
+   - **彻底取消独立 `commit_gdn30` OMC**：把上一轮接受前缀的 GDN 状态递推（`ReplayV3`）直接内联进下一轮 Verify 每层开头，在 KirinX90 精确 **`128 KB UB (131,072 B)` + `224 KB L1 (<< 1 MiB)`** 约束内完成 L1 双缓冲预取 `S_old[vh+1]`/`prev_ranks[vh+1]` → UB 寄存器内原地更新 `S_new[vh]` → 同时打包进 L1 `sb0` 喂给 Cube `ProjectKQ` 并并行写回 GM `StOut[vh]`（支持 `INPLACE` 原地写回），消除独立提交图调用与 30 MiB DDR 状态重读。CAModel 12/12 用例（含 `prev_count ∈ {0,1,2,4,8,16}` 与 `inplace=0/1`）**`0` bit-diff**，真机实测仅 **`245.0 µs/层`**。
+   - **零 Swap 3-OMC 切分 (`part0 12L + part1 16L + part2 12L`)**：三份外置权重分别为 `5.32 / 6.46 / 5.09 GiB`，宿主机 13 GB RAM 下 `atc.bin` 全程零 Swap 抖动（峰值 RAM `8.9/12 GiB`、Swap 增量仅 `~150 MiB`，三份总编译 ~22 分钟）。注意 GE 会对末层特征去重（`feat_L11 == part0.outputs[0]`、`feat_L27 == part1.outputs[0]`），实机 I/O 为 `part0: 57/54`、`part1: 74/71`、`part2: 58/55`。
+   - **运行时大核绑核 + 常驻 4 线程异步提交池 + 零拷贝直写 (`dflash_cann_lm_bench.cpp`)**：
+     - 启动时通过 `PinToBigCores()` 自动探测并绑定到最高频大核簇（KirinX90 `cpu12..19`, `2.316 GHz`），消除客户端主线程被系统调度到 830 MHz 小核引起的 ION cache flush / IPC 抖动（`Verify` 从 `126 ms` 直降至 **`104.8–108.6 ms`**，`Draft` 从 `24.9 ms` 降至 **`20.3–21.0 ms`**，`T64 Prefill` 降至 **`3.27–3.33 s`**）。
+     - 常驻 4 线程异步提交池 + 无锁快路径 `WaitBgCommit` + 直写 `dinc.inputs[di_new_ctx]` / `di_noise_emb` / `part0.inputs[3]` mask + 预分配 I/O 向量 + 移除 `CpuCommitRange` 中全部冗余 `SetCacheStatus(0)`（原每轮 140 次跨线程 `dlsym`），将后台提交可见耗时压至 **`0.05–0.10 ms`**（并发 CPU 仅 **`0.21–0.26 ms`**）。
+
 ---
 
 ## 三、KirinX90 真机硬件安全与工程编译规范（血泪踩坑总结）
@@ -60,9 +71,17 @@
 4. **`atc` 算子编译缓存 (`--op_compiler_cache_dir`) 不对 Host Tiling 值做哈希**
    - KirinX90 静态图下 `atc` 会把 host `tiling` 常量直接特化进 `.o` 二进制，但 op cache 键仅含算子源码与张量 shape。**只要改了 `op_host` 里的 tiling 值，必须手动删除缓存目录里对应算子的 `te_<op>_*` 文件**，否则会静默命中旧 `.o`（例如旧 `headsPerCore=32` 导致真机 SMMU Translation Fault）。
 5. **13 GB 内存 + 32 GB Swap 宿主机的极速低内存编译实践**
-   - **Verify 拆分为 `2×20L` OMC**（`half0`: `embed + L0..19`, `half1`: `L20..39 + norm + LmHeadArgMax + Accept`，每份外置权重 ~8.4 GiB）：单份编译仅需 ~15 分钟、Swap 占用仅 ~2 GiB（较单张 40L 提速数倍且加载还快 ~1 秒），同时需配合 `patched-ge` 直接调用 `atc.bin`（不可用 `LD_PRELOAD` 套 `bin/atc` bash 包装脚本，会令 `/bin/bash` 缺 `liblowering.so` 符号崩溃）。
-   - **严格串行 + 4L 真机快测前置**：先用 4 层图（`t16_block0` / `t8_block0`，编译仅 ~1 分钟）上真机验证全部 17 个层内算子无死锁、无异常，再启动 `2×20L` 整网编译；整网改算子不改权重时，`SubGraph_*.weight` SHA-256 不变，板上已组装权重可直接复用。
-   - **零增量上板组装**：本地通过 `pack_t64_zero_delta.py` 将 16.8 GiB 权重压成两份 `1.7 MB` 的 `delta.bin` + `assemble.plan`，经 HDC 秒传并在板端 `assemble_t64_weight` 40 秒内组装并通过 `sha256sum -c`。
+   - **推荐 `3-OMC` 零 Swap 切分 (`vopt7`: `12L+16L+12L`, `5.3/6.5/5.1 GiB`)**，峰值内存仅 `8.9/12 GiB` 全程驻留物理内存不换页；或 `2×20L` (`vopt6`, 各 ~8.4 GiB)。均需配合 `patched-ge` 直接调用 `atc.bin`（不可用 `LD_PRELOAD` 套 `bin/atc` bash 包装脚本，会令 `/bin/bash` 缺 `liblowering.so` 符号崩溃）。
+   - **严格串行 + 4L 真机快测前置**：先用 4 层图（`t16_block0` / `t8_block0`，编译仅 ~1 分钟）上真机验证全部层内算子无死锁、无异常，再启动整网编译；整网改算子不改权重时，`SubGraph_*.weight` SHA-256 不变，板上已组装权重可直接复用。
+   - **零增量上板组装**：本地通过 `pack_t64_zero_delta.py` 将 16.8 GiB 权重压成极小 `delta.bin` + `assemble.plan`，经 HDC 秒传并在板端 `assemble_t64_weight` 40 秒内组装并通过 `sha256sum -c`。
+6. **KirinX90 SRAM 真实上限与 Event 1-to-1 平衡红线**
+   - 真实 `KirinX90.ini` 硬件规格：**`ub_size = 131,072 B`（128 KB，绝非 256 KB！）**、`l1_size = 1 MiB`、`l0_a = 64 KB`、`l0_b = 64 KB`、`l0_c = 128 KB`、`ai_core_cnt = 1`。
+   - 循环内每个 `SetFlag` 必须与 `WaitFlag` 严格 1-to-1 平衡，严禁尾迭代多发未消费的 `SetFlag`（实锤案例：`DraftIncAttention V2` 初版每次迭代都发 `SetFlag<MTE1_MTE2>(evKV)` 导致每个 head 泄漏 1 次事件，在 Draft Prime 第 8 个 chunk 打爆 AIcore 硬件事件计数器触发 HWTS `0x200000000`；改为 `if (ti + 2 < full_tiles) SetFlag` 并去掉多余 drain wait 后彻底根治）。
+7. **官方 `cann-local-lm` 引擎与 ARM64 缓存一致性红线**
+   - **严禁调用 `SetCacheStatus(1)`**：即便首轮后仅对纯 NPU GDN 张量开启 `SetCacheStatus(1)`，在 KirinX90 `cann-local-lm` 下仍会导致内存写坏；同时默认 `cacheStatus` 本就是 `0`，**不要在高频热循环中重复调用 `SetCacheStatus(0)`**（底层 `NDKProxy::GetSymbol` 每次都走 `dlsym`）。
+   - **严禁在 `perfMode = EXTREME_HIGH` 下同时设 `bandMode = HIGH`**：会导致 NPU/DDR 降频至一半（Prefill `3.37s → 6.56s`），必须保持 `perfMode = EXTREME_HIGH, bandMode = UNSET`。
+   - **GDN `prev/cur` 状态坚持零拷贝指针轮换 (`static_fd = 0`)**：若改为 CPU `memcpy` 读 NPU 输出 `cur_{k,decay,ranks}`（`static_fd = 1`），既多出 2.4 MB CPU 带宽开销，又可能因 ARM64 非一致 DMA 缓存未失效而引入偶发 1-ULP 轨迹分叉。
+   - **交付包与复现脚本便携红线**：未来打包独立交付包必须内置 `models/embed/qwen3_5_moe_embdedding_{weight,scale}.bin`（可通过 `export_cpu_embed.py` 从 HF safetensors 或 packed 权重直接导出），并由 `CpuEmbed::InitAuto()` 自动从 `<board_root>/embed/` 与 `../embed/` 解析，禁止依赖宿主机私有路径或板端预置全局权重目录。
 
 ---
 
@@ -74,14 +93,12 @@
 | Phase-1 | **W8A8 Draft (`v5`) + 融合 DHead** + `vopt5d` 40L + `2×commit_gdn20` | **28.64 ms** (23.64+5.05) | 155.51 ms (135.0+20.4) | **1,369.7 ms** | 4.146 | **22.56 tok/s** | **19.53 tok/s** | 已实测 |
 | vopt6 T=16 (`2×20L`) | W8A8 Draft (`v5`) + 融合 DHead + `vopt6` `2×20L` + `commit_gdn30` | **30.08 ms** (24.76+5.35) | **125.22 ms** (106.59+18.49) | **1,202.9 ms** | 4.234 | **27.34 tok/s**（峰值 **27.69**） | **23.46 tok/s**（峰值 **23.78**） | 已验收（3 轮 200/200 + 170 题 **98.29 分 / 35.85 tok/s**） |
 | vopt6 T=8 Early-Stop (`2×20L`) | 同上 + 无损 `T=8` Early-Stop 多窗 + `commit_gdn30_t8`（与 `T=16` 权重 SHA-256 完全一致，软链 0 增量） | **30.08 ms** (24.76+5.34) | **116.09 ms**（最快 **114.98**；单窗 `100.8 ms`，`1.14` 窗/轮） | **1,225.0 ms** | 3.980 | **27.31 tok/s**（峰值 **27.60**；同接受率折算 **29.28**） | **23.38 tok/s**（峰值 **23.59**） | 已实测（3 轮 200/200 确定） |
+| **vopt7 T=16 (`3-OMC 12L+16L+12L`, 零独立 Commit + 大核绑核)** | **W8A8 Draft V2 (`draft6-fast-v5`) + 融合 DHead + `vopt7` `12L+16L+12L` 内联 GDN (`X90Chunk16ReplayAndPredictRanks`) + `PinToBigCores` + 常驻 4T 异步池** | **20.50 ms** (`20.33–21.06`, core `15.4` + head `5.1`) | **107.23 ms** (`104.80–108.64`, 零独立 commit OMC, 后台 CPU `0.10 ms`) | **882.4 ms**（最快 **783.1 ms**） | 3.980–4.146 | **30.95–31.59 tok/s**（默认 3 轮 **30.83 / 32.53 / 30.95**；`sf0` 3 轮 **31.69 / 31.02 / 31.59**） | **27.50–28.43 tok/s** | **正式破 30 验收通过**（`sf0` 3 轮 `200/200` 逐位一致；**170 题 99.29 分 / 8 场景满分 / 41.45 tok/s**，编程 **71.59 tok/s**） |
 
-### 实测关键结论：`T=8 Early-Stop` vs `T=16` 拐点分析与后续突破 `30+ tok/s` 路径
-1. **`T=8` 单窗收益与 MoE 热点集中效应**：
-   - 真机上 `T=8` 将单窗 Verify body 从 `104.3 ms` 降至 **`~85.0 ms`（`-19.3 ms / -18.5%`）**，`commit_gdn30_t8` 从 `17.0 ms` 降至 `15.8 ms`，单窗总计节省 **`-22.4 ms`（`123.3 → 100.8 ms`）**。
-   - 之所以缩减幅度为 `-18.5%` 而非理想均匀分布的 `-35%`，是因为真实文本下 Qwen3.5-35B-A3B 路由存在高频热点专家集中（`T=16` 实际独立专家约 ~60 个、`T=8` 约 ~42 个，MoE 部分降 ~30%），叠加 ~35 ms 固定稠密层与 `LmHeadArgMax` 权重带宽，综合单窗降幅 ~19%。
-   - **场景分界线**：当 `P(accept ≥ 8) < 20%`（如短问答/指令/开放推理，`wins/round ≤ 1.15`）时，`T=8` 单轮快 `-9 ~ -16 ms`；当 `P(accept ≥ 8) > 25%`（如数学 `50.05 tok/s`、编程 `62.89 tok/s`）时，`T=16` 单发免去第 2 窗开销更优。由于两套图外置权重 **SHA-256 逐字节一致**，部署包可零权重增量同时携带 `T=16`（通用推荐默认）与 `T=8`（仅 +6.9 MB `.omc`）。
-2. **进一步冲击单题 `1024→200` `30–35 tok/s` 的高确定性路线**：
-   - **路线 A：按层把 `commit_gdn30` 融进下一轮 Verify 开头（预计省 `8–12 ms/轮`）**——消除每轮 30 层 GDN 状态 `S`（30 MiB）独立提交图的 DDR 写回再重读往返。
-   - **路线 B：Draft 6L 量化到 W4A8（预计省 `8–10 ms/轮`）**——将 Draft 权重从 `369 MB` 砍半至 `~185 MB`，`core_ms` 从 `24.8 ms` 压至 `~14 ms`（需同步检验接受率波动）。
-   - **路线 C：CAModel 波形驱动 MoE 核调优（预计省 `6–12 ms/轮`）**——利用 `.skills/x90-simulator-waveform` 对 `X90VerifyRoutedUpQuant` / `X90VerifyRoutedDownSum` 与 `b1` 尾部 `LmHeadArgMax` 做跨专家预取与空泡消除。
-   - **路线 D：`M=64` Draft Prime 专图（专门加速含 Prime 吞吐）**——复用同一份 369 MB Draft 权重，将 `DRAFT_PRIME_MS` 从 `1.20 s` 压至 `~0.40 s`。
+### 实测关键结论：`vopt7` 破 `30+ tok/s` 总结与剩余压榨空间
+1. **`vopt7` 核心突破**：通过 `DraftIncAttention V2`（`-9.5 ms`）+ 内联 GDN `X90Chunk16ReplayAndPredictRanks` 消除独立 `commit_gdn30`（`-18.5 ms`）+ `3-OMC` 零 Swap 构建 + 内置大核绑核 `PinToBigCores` 与常驻 4 线程提交池（`-23 ms`），在官方未修改 `cann-local-lm` 上实现 `1024→200` 稳定 **`30.83–32.53 tok/s`**（中位数 `31.59 tok/s`），`170` 题全量 **`99.29 / 100.0`**（`170/170` EOS、8/9 场景 `100.00`）与 **`41.45 tok/s`** 综合发射速度（数学 `57.70 tok/s`、编程专项 `66.79 tok/s`、编程 `71.59 tok/s`、单题峰值 `90.43 tok/s`）。
+2. **`T=8` vs `T=16` 场景分界线**：短问答/低接受率（`P(accept≥8)<20%`）场景 `T=8` 可省 `9–16 ms/轮`，数学/编程等高接受率场景默认推荐 `T=16` 单发。
+3. **后续可继续向 `35+ tok/s` 压榨的明确路线**：
+   - 将 `draft_w4_head`（带 `run_head` 开关）融合进 `draft6_inc.omc`（再省 `~2.5 ms/轮` 且消除 1 张 OMC）；
+   - `X90VerifyFlatAttentionV3` 合并 `qHalf=0/1` 减少一半 KV Cache 读取（`-1.5 ~ -2.0 ms/轮`）；
+   - Draft 6L 探索 W4A8 量化（权重 `369 MB → ~185 MB`，需同步验证接受率）与 `M=64` Draft Prime 专图（进一步缩短含 Prime 时延）。

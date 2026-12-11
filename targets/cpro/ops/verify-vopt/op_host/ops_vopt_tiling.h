@@ -34,6 +34,12 @@ TILING_DATA_FIELD_DEF(uint32_t, rows);
 END_TILING_DATA_DEF;
 REGISTER_TILING_DATA_CLASS(X90Chunk16ReplayRanks, X90Chunk16ReplayRanksTilingData)
 
+BEGIN_TILING_DATA_DEF(X90Chunk16ReplayAndPredictRanksTilingData)
+TILING_DATA_FIELD_DEF(uint32_t, headsPerCore);
+TILING_DATA_FIELD_DEF(uint32_t, rows);
+END_TILING_DATA_DEF;
+REGISTER_TILING_DATA_CLASS(X90Chunk16ReplayAndPredictRanks, X90Chunk16ReplayAndPredictRanksTilingData)
+
 BEGIN_TILING_DATA_DEF(X90QLinearSmallFp32TokenTilingData)
 TILING_DATA_FIELD_DEF(uint32_t, k);
 TILING_DATA_FIELD_DEF(uint32_t, n);

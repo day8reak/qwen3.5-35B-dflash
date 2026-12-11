@@ -146,6 +146,34 @@ ge::graphStatus tile_rep(gert::TilingContext* c) {
     return finish(c, d, 1);
 }
 
+// 6b. X90Chunk16ReplayAndPredictRanks (Inline Fused ReplayV3 + PredictV2, M in {8, 16})
+ge::graphStatus infer_reppred(gert::InferShapeContext* c) {
+    auto q = c->GetInputShape(0);
+    if (!q || q->GetDimNum() != 2 || q->GetDim(1) != 2048) return ge::GRAPH_FAILED;
+    int64_t rows = q->GetDim(0);
+    if (rows != 16 && rows != 8) return ge::GRAPH_FAILED;
+    if (!eq(c->GetInputShape(1), {rows, 2048}) || !eq(c->GetInputShape(2), {rows, 4096}) ||
+        !eq(c->GetInputShape(3), {rows, 32}) || !eq(c->GetInputShape(4), {rows, 32}) ||
+        !eq(c->GetInputShape(5), {32, 128, 128}) || !eq(c->GetInputShape(6), {1}) ||
+        !eq(c->GetInputShape(7), {rows, 2048}) || !eq(c->GetInputShape(8), {rows, 32}) ||
+        !eq(c->GetInputShape(9), {32, rows, 128}) || !eq(c->GetInputShape(10), {1})) return ge::GRAPH_FAILED;
+    put(c->GetOutputShape(0), {rows, 4096});
+    put(c->GetOutputShape(1), {32, rows, 128});
+    put(c->GetOutputShape(2), {32, 128, 128});
+    return ge::GRAPH_SUCCESS;
+}
+ge::graphStatus dtype_reppred(gert::InferDataTypeContext* c) {
+    c->SetOutputDataType(0, ge::DT_FLOAT16);
+    c->SetOutputDataType(1, ge::DT_FLOAT);
+    c->SetOutputDataType(2, ge::DT_FLOAT16);
+    return ge::GRAPH_SUCCESS;
+}
+ge::graphStatus tile_reppred(gert::TilingContext* c) {
+    uint32_t rows = static_cast<uint32_t>(c->GetInputShape(0)->GetStorageShape().GetDim(0));
+    optiling::X90Chunk16ReplayAndPredictRanksTilingData d; d.set_headsPerCore(16); d.set_rows(rows);
+    return finish(c, d, 1);
+}
+
 // 7. X90QLinearSmallFp32Token (M in {8, 16})
 ge::graphStatus infer_small(gert::InferShapeContext* c) {
     auto x = c->GetInputShape(0); auto s = c->GetInputShape(2);
@@ -732,4 +760,22 @@ class X90VerifyAccept16 : public OpDef { public: explicit X90VerifyAccept16(cons
     Output("following").ParamType(REQUIRED).DataType({ge::DT_INT32}).Format({ge::FORMAT_ND});
     SetInferShape(infer_accept); SetInferDataType(dtype_2i32); AICore().SetTiling(tile_accept); AICore().AddConfig("kirinx90");
 }}; OP_ADD(X90VerifyAccept16);
+
+class X90Chunk16ReplayAndPredictRanks : public OpDef { public: explicit X90Chunk16ReplayAndPredictRanks(const char* n) : OpDef(n) {
+    Input("query").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+    Input("key").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+    Input("value").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+    Input("log_decay").ParamType(REQUIRED).DataType({ge::DT_FLOAT}).Format({ge::FORMAT_ND});
+    Input("beta").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+    Input("initial").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+    Input("count").ParamType(REQUIRED).DataType({ge::DT_INT32}).Format({ge::FORMAT_ND});
+    Input("prev_key").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+    Input("prev_log_decay").ParamType(REQUIRED).DataType({ge::DT_FLOAT}).Format({ge::FORMAT_ND});
+    Input("prev_ranks").ParamType(REQUIRED).DataType({ge::DT_FLOAT}).Format({ge::FORMAT_ND});
+    Input("prev_count").ParamType(REQUIRED).DataType({ge::DT_INT32}).Format({ge::FORMAT_ND});
+    Output("core").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+    Output("ranks").ParamType(REQUIRED).DataType({ge::DT_FLOAT}).Format({ge::FORMAT_ND});
+    Output("state_out").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+    SetInferShape(infer_reppred); SetInferDataType(dtype_reppred); AICore().SetTiling(tile_reppred); AICore().AddConfig("kirinx90");
+}}; OP_ADD(X90Chunk16ReplayAndPredictRanks);
 }

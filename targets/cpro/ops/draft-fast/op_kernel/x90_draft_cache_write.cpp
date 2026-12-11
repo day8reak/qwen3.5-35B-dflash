@@ -3,7 +3,9 @@ using namespace AscendC;
 
 namespace {
 constexpr uint32_t CAP = 2048;
-constexpr uint32_t ROW_ELEMS = 1024;
+constexpr uint32_t HEADS = 8;
+constexpr uint32_t D = 128;
+constexpr uint32_t ROW_ELEMS = HEADS * D; // 1024
 constexpr uint32_t CHUNK_ROWS = 30;
 
 __aicore__ inline void copyFull(GlobalTensor<half>& src, GlobalTensor<half>& dst,
@@ -27,6 +29,8 @@ __aicore__ inline void copyFull(GlobalTensor<half>& src, GlobalTensor<half>& dst
 }
 } // namespace
 
+// V2: Stores KV cache in head-major contiguous layout [8, CAP=2048, 128] (exact same 4 MiB buffer!).
+// Enables X90DraftIncAttention V2 to load each [64, 128] tile via single contiguous 16 KB GM->L1 Nd2Nz bursts!
 extern "C" __global__ __aicore__ void x90_draft_cache_write(
     GM_ADDR k_in, GM_ADDR v_in, GM_ADDR k_new, GM_ADDR v_new,
     GM_ADDR start_gm, GM_ADDR valid_gm, GM_ADDR k_out, GM_ADDR v_out,
@@ -68,8 +72,12 @@ extern "C" __global__ __aicore__ void x90_draft_cache_write(
         DataCopy(t0, Kn[0], nElems);
         DataCopy(t1, Vn[0], nElems);
         PipeBarrier<PIPE_ALL>();
-        DataCopy(Ko[static_cast<uint64_t>(s0) * ROW_ELEMS], t0, nElems);
-        DataCopy(Vo[static_cast<uint64_t>(s0) * ROW_ELEMS], t1, nElems);
+        const DataCopyParams wrHead{static_cast<uint16_t>(vl), 8, 56, 0};
+        for (uint32_t h = 0; h < HEADS; ++h) {
+            const uint64_t dstOff = (static_cast<uint64_t>(h) * CAP + s0) * D;
+            DataCopy(Ko[dstOff], t0[h * D], wrHead);
+            DataCopy(Vo[dstOff], t1[h * D], wrHead);
+        }
         PipeBarrier<PIPE_ALL>();
     }
 }
