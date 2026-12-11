@@ -76,3 +76,11 @@ mkdir -p "$RUN/results"
 ```
 
 相同输入的多次 RunSync 可检查单图热时延。DFlash 的跨轮状态和拒绝后的下一步用驻留调度器接入；参考 0.8B 的[连续前缀决策函数](runtime/dflash_scheduler.cpp)及 CPro 的[滑动缓存和计时实现](../cpro/draft-public/window-runtime)。PC 需要重绑 80 个 Target 状态、八个 tap 和十二个 Draft K/V。[完整验收顺序](../../docs/chs-9030-dflash-migration.md)
+
+## 40 层大权重编译补丁与多宽度 Prefill 复用组件
+
+在 Kirin 9030 上编译 40 层 35B `--external_weight=2`（`> 5 GiB` 外置权重）时，可直接复用 [targets/cpro/prefill](../cpro/prefill/README.md) 中的通用基础设施与最新多宽度源码：
+
+- **GE 9.3.0 `> 5 GiB` `FileConstant` 源码补丁**：[ge-9.3-mobile-fileconstant.patch](../cpro/prefill/compiler/patches/ge-9.3-mobile-fileconstant.patch) 与 [configure_mobile_base.py](../cpro/prefill/compiler/patches/configure_mobile_base.py)，配合 [audit_omc.py](../cpro/prefill/compiler/audit_omc.py) 校验 `missing=0`、`mismatches=0`、`raw_var=0`。
+- **多宽度（T64 / T128 / T256）前端、原版 `cann-local-lm` 客户端与多轮确定性门禁**：[targets/cpro/prefill/pytorch](../cpro/prefill/pytorch)、[targets/cpro/prefill/runtime](../cpro/prefill/runtime) 与 [targets/cpro/prefill/tests](../cpro/prefill/tests)。
+- **跨设备部署与算子优化通用 skill**：[ascend-mobile-llm-deploy](../../.agents/skills/ascend-mobile-llm-deploy/SKILL.md) 与 [ascend-mobile-operator-optimization](../../.agents/skills/ascend-mobile-operator-optimization/SKILL.md)。

@@ -1,0 +1,53 @@
+diff --git a/base/common/helper/mobile_model_helper.cc b/base/common/helper/mobile_model_helper.cc
+index 0c00f98..0558d1e 100644
+--- a/base/common/helper/mobile_model_helper.cc
++++ b/base/common/helper/mobile_model_helper.cc
+@@ -183,8 +183,8 @@ uint64_t ConstructSecondaryAddrContext(std::vector<uint8_t> &flowtable, const st
+     // 外置权重合并模式(var_addr_to_file_offset 非空)下重映射为 权重区基址+文件偏移;
+     // 查不到映射直接报错, 把运行期地址校验失败前置到编译期;
+     // map 为空(非外置权重模式或无 FileConstant)时保持原行为, 直接写原始变量区地址
+-    if (!var_addr_to_file_offset.empty() && IsVarMemoryAddr(offset)) {
+-      const auto it = var_addr_to_file_offset.find(offset);
++    const auto it = var_addr_to_file_offset.find(offset);
++    if (!var_addr_to_file_offset.empty() && ((it != var_addr_to_file_offset.end()) || IsVarMemoryAddr(offset))) {
+       GE_ASSERT_TRUE(it != var_addr_to_file_offset.end(),
+                      "[Mobile] flowtable ptr slot addr 0x%llx is in var memory region but has no fileconstant mapping.",
+                      offset);
+@@ -744,12 +744,11 @@ ge::Status RemapVarAddrArgsToWeightAddr(std::shared_ptr<ge::mobile::proto::Model
+     bool is_modified = false;
+     for (uint32_t j = 0; j < args_count; j++) {
+       const uint64_t arg_val = args[j];
+-      const bool in_var_region = (arg_val >= ge::kVarMemoryLogicBase) &&
+-                                 (arg_val < (ge::kVarMemoryLogicBase + ge::kMemoryVarManagerMallocSize));
+-      if (!in_var_region) {
++      // FileConstant logical addresses can extend beyond the runtime variable allocation.
++      const auto it = var_addr_to_file_offset.find(arg_val);
++      if ((it == var_addr_to_file_offset.end()) && !IsVarMemoryAddr(arg_val)) {
+         continue;
+       }
+-      const auto it = var_addr_to_file_offset.find(arg_val);
+       GE_ASSERT_TRUE(it != var_addr_to_file_offset.end(),
+                      "[Mobile] kernel %s args[%u] addr 0x%llx is in var memory region but has no fileconstant mapping.",
+                      kernel->stub_func().c_str(), j, arg_val);
+diff --git a/tests/ge/ut/ge/common/mobile_model_helper_unittest.cc b/tests/ge/ut/ge/common/mobile_model_helper_unittest.cc
+index 07a0fea..59ac134 100644
+--- a/tests/ge/ut/ge/common/mobile_model_helper_unittest.cc
++++ b/tests/ge/ut/ge/common/mobile_model_helper_unittest.cc
+@@ -1492,7 +1492,7 @@ TEST_F(UtestMobileModelHelper, SaveToOmModelWithExternalWeightCombinedFlowtable)
+   const MobileExternalWeightOptionGuardForTest option_guard(ge::kExternalWeightCombined);
+ 
+   const int64_t var_addr0 = static_cast<int64_t>(ge::kVarMemoryLogicBase);
+-  const int64_t var_addr1 = static_cast<int64_t>(ge::kVarMemoryLogicBase) + 4096;
++  const int64_t var_addr1 = static_cast<int64_t>(ge::kVarMemoryLogicBase + ge::kMemoryVarManagerMallocSize);
+   const std::vector<MobileFileConstantNodeSpecForTest> fc_specs = {{"fc_weight", 0, 512, var_addr0, false, false},
+                                                                    {"fc_shared", 512, 512, var_addr1, false, false}};
+   // task_arg0/task_arg1 所在槽位(args[0]/args[1])会被 flowtable 段偏移标记覆盖, 传默认值仅占位
+@@ -1610,7 +1610,7 @@ TEST_F(UtestMobileModelHelper, SaveToOmModelWithSharedWeightReorder) {
+   const MobileExternalWeightOptionGuardForTest option_guard(ge::kExternalWeightCombined);
+ 
+   const int64_t var_addr0 = static_cast<int64_t>(ge::kVarMemoryLogicBase);
+-  const int64_t var_addr1 = static_cast<int64_t>(ge::kVarMemoryLogicBase) + 4096;
++  const int64_t var_addr1 = static_cast<int64_t>(ge::kVarMemoryLogicBase + ge::kMemoryVarManagerMallocSize + (1UL << 34U));
+   const std::vector<MobileFileConstantNodeSpecForTest> fc_specs = {{"fc_weight", 0, 512, var_addr0, true, false},
+                                                                    {"fc_shared", 512, 512, var_addr1, false, true}};
+   ModelBufferData model;
