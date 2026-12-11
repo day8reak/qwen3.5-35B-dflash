@@ -30,14 +30,16 @@ for pair in "$@"; do
     done
 done
 cd "$project"
+compute_unit="${ASCEND_COMPUTE_UNIT:-kirinx90}"
+vendor_name="${ASCEND_VENDOR_NAME:-cprotarget}"
 cmake -S . -B build --preset=default -DASCEND_CANN_PACKAGE_PATH="$ASCEND_HOME_PATH" \
-    -DASCEND_COMPUTE_UNIT=kirinx90 -Dvendor_name=cprotarget -DENABLE_SOURCE_PACKAGE=ON \
+    -DASCEND_COMPUTE_UNIT="$compute_unit" -Dvendor_name="$vendor_name" -DENABLE_SOURCE_PACKAGE=ON \
     -DENABLE_BINARY_PACKAGE=OFF -DENABLE_TEST=OFF >& cmake.log
-cmake --build build --target package --parallel 2 >& build.log
-vendor=$(realpath build_out/_CPack_Packages/Linux/External/*/packages/vendors/cprotarget)
-dynamic="$vendor/op_impl/ai_core/tbe/cprotarget_impl/dynamic"
+cmake --build build --target package --parallel "${BUILD_JOBS:-2}" >& build.log
+vendor=$(realpath "build_out/_CPack_Packages/Linux/External/"*"/packages/vendors/$vendor_name")
+dynamic="$vendor/op_impl/ai_core/tbe/${vendor_name}_impl/dynamic"
 python "$ASCEND_HOME_PATH/tools/tikcpp/ascendc_kernel_cmake/fwk_modules/util/ascendc_impl_build.py" \
-    "$project/build/autogen/aic-kirinx90-ops-info.ini" '' '' "$project/op_kernel" "$dynamic" "$project/build/autogen" >& adapter.log
+    "$project/build/autogen/aic-${compute_unit}-ops-info.ini" '' '' "$project/op_kernel" "$dynamic" "$project/build/autogen" >& adapter.log
 # Compiler adapters locate the matching Ascend C and headers beside their entry points.
 for f in "$project"/op_kernel/*.{cpp,h}; do
     if test -f "$f"; then cp "$f" "$dynamic/"; fi

@@ -151,6 +151,31 @@ def expert_sum_gated_residual_eager(expanded, mapping, scales, shared, shared_ga
     return residual + (routed + gated_shared)
 
 
+def expert_sum_gated_residual_rms_quant_meta(
+    expanded, mapping, scales, shared, shared_gate, residual, next_delta
+):
+    expert_sum_gated_residual_meta(expanded, mapping, scales, shared, shared_gate, residual)
+    if next_delta.shape != (2048,) or next_delta.dtype != torch.float16:
+        raise ValueError("Expected FP16 next_delta offset (2048,) for X90ExpertSumGatedResidualRmsQuant")
+    t = shared.shape[0]
+    return (
+        torch.empty_like(shared),
+        shared.new_empty((t, 2048), dtype=torch.int8),
+        shared.new_empty((t,), dtype=torch.float32),
+    )
+
+
+def expert_sum_gated_residual_rms_quant_eager(
+    expanded, mapping, scales, shared, shared_gate, residual, next_delta
+):
+    expert_sum_gated_residual_rms_quant_meta(
+        expanded, mapping, scales, shared, shared_gate, residual, next_delta
+    )
+    hidden = expert_sum_gated_residual_eager(expanded, mapping, scales, shared, shared_gate, residual)
+    _, next_codes, next_scales = _rms_norm_quant_eager_core(hidden, next_delta)
+    return hidden, next_codes, next_scales
+
+
 def register(operator, lib):
     operator("prefill_rms_quant", "X90RmsNormQuant", "x delta", "codes scales", rms_quant_meta)
     lib.impl("prefill_rms_quant", rms_quant_eager, "CPU")
@@ -186,3 +211,11 @@ def register(operator, lib):
         expert_sum_gated_residual_meta,
     )
     lib.impl("expert_sum_gated_residual", expert_sum_gated_residual_eager, "CPU")
+    operator(
+        "expert_sum_gated_residual_rms_quant",
+        "X90ExpertSumGatedResidualRmsQuant",
+        "expanded mapping scales shared shared_gate residual next_delta",
+        "y next_codes next_scales",
+        expert_sum_gated_residual_rms_quant_meta,
+    )
+    lib.impl("expert_sum_gated_residual_rms_quant", expert_sum_gated_residual_rms_quant_eager, "CPU")

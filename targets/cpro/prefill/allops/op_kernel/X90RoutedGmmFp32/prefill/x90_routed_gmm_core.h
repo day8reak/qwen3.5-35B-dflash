@@ -2,97 +2,6 @@
 #include "kernel_operator.h"
 using namespace AscendC;
 namespace {
-// Fused 1-row gate/up dequant + FP16-rounded SwiGLU + absmax + INT8 quantization in a single register pass.
-// Matches post() -> ExpertSwiGlu() -> Normalize() rounding boundaries while eliminating 2 UB round-trips.
-__simd_vf__ inline void FusedUpRow(__ubuf__ int32_t* dp, __ubuf__ float* sp, __ubuf__ float* tokenPtr,
-                                   __ubuf__ half* roundedTmp, __ubuf__ int8_t* outCodes, __ubuf__ float* outScale) {
-    auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
-    uint32_t lanes = 64;
-    auto bytes = Reg::UpdateMask<uint8_t>(lanes);
-    static constexpr Reg::CastTrait i2f = {Reg::RegLayout::UNKNOWN, Reg::SatMode::UNKNOWN,
-                                           Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-    static constexpr Reg::CastTrait promote = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
-                                               Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
-    static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
-                                           Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-    static constexpr Reg::CastTrait nearest = {Reg::RegLayout::UNKNOWN, Reg::SatMode::SAT,
-                                               Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-    Reg::RegTensor<float> token, maxFp, zero;
-    Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(token, tokenPtr);
-    Reg::Duplicate(maxFp, 0.0f, all);
-    Reg::Duplicate(zero, 0.0f, all);
-    for (uint16_t j = 0; j < 512; j += 64) {
-        Reg::RegTensor<float> scale, term, gateSum, upSum, gate, up, denom, act, actF, absAct;
-        Reg::RegTensor<int32_t> dot;
-        Reg::RegTensor<half> hGate, hUp, hAct;
-        // Gate (cols 0..511)
-        Reg::DataCopy(scale, sp + j);
-        Reg::DataCopy(dot, dp + j);
-        Reg::Cast<float, int32_t, i2f>(term, dot, all);
-        Reg::Mul(gateSum, term, scale, all);
-        for (uint16_t g = 1; g < 8; ++g) {
-            Reg::DataCopy(scale, sp + g * 1024 + j);
-            Reg::DataCopy(dot, dp + g * 1024 + j);
-            Reg::Cast<float, int32_t, i2f>(term, dot, all);
-            Reg::Mul(term, term, scale, all);
-            Reg::Add(gateSum, gateSum, term, all);
-        }
-        Reg::Mul(gateSum, gateSum, token, all);
-        Reg::Cast<half, float, f2h>(hGate, gateSum, all);
-        Reg::Cast<float, half, promote>(gate, hGate, all);
-        // Up (cols 512..1023)
-        Reg::DataCopy(scale, sp + 512 + j);
-        Reg::DataCopy(dot, dp + 512 + j);
-        Reg::Cast<float, int32_t, i2f>(term, dot, all);
-        Reg::Mul(upSum, term, scale, all);
-        for (uint16_t g = 1; g < 8; ++g) {
-            Reg::DataCopy(scale, sp + g * 1024 + 512 + j);
-            Reg::DataCopy(dot, dp + g * 1024 + 512 + j);
-            Reg::Cast<float, int32_t, i2f>(term, dot, all);
-            Reg::Mul(term, term, scale, all);
-            Reg::Add(upSum, upSum, term, all);
-        }
-        Reg::Mul(upSum, upSum, token, all);
-        Reg::Cast<half, float, f2h>(hUp, upSum, all);
-        Reg::Cast<float, half, promote>(up, hUp, all);
-        // SwiGLU(gate) * up -> FP16 round + running absmax
-        Reg::Muls(denom, gate, -1.0f, all);
-        Reg::Exp(denom, denom, all);
-        Reg::Adds(denom, denom, 1.0f, all);
-        Reg::Div(act, gate, denom, all);
-        Reg::Mul(act, act, up, all);
-        Reg::Cast<half, float, f2h>(hAct, act, all);
-        Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(roundedTmp + j, hAct, all);
-        Reg::Cast<float, half, promote>(actF, hAct, all);
-        Reg::Abs(absAct, actF, all);
-        Reg::Max(maxFp, maxFp, absAct, all);
-    }
-    Reg::RegTensor<float> redMax, a, scOut, one, limit, den, inv;
-    Reg::MaskReg positive;
-    Reg::ReduceMax(redMax, maxFp, all);
-    Reg::Duplicate(a, redMax, all);
-    Reg::Duplicate(one, 1.0f, all);
-    Reg::Duplicate(limit, 127.0f, all);
-    Reg::Muls(scOut, a, 1.0f / 127.0f, all);
-    Reg::DataCopy<float, Reg::StoreDist::DIST_FIRST_ELEMENT_B32>(outScale, scOut, all);
-    Reg::Compare<float, CMPMODE::GT>(positive, a, zero, all);
-    Reg::Select(den, a, one, positive);
-    Reg::Div(inv, limit, den, all);
-    Reg::LocalMemBar<Reg::MemType::VEC_STORE, Reg::MemType::VEC_LOAD>();
-    for (uint16_t j = 0; j < 512; j += 64) {
-        Reg::RegTensor<half> v;
-        Reg::RegTensor<float> fp, val;
-        Reg::RegTensor<int32_t> q;
-        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(v, roundedTmp + j);
-        Reg::Cast<float, half, promote>(fp, v, all);
-        Reg::Mul(val, fp, inv, all);
-        Reg::Cast<int32_t, float, nearest>(q, val, all);
-        Reg::Pack((Reg::RegTensor<uint16_t>&)q, (Reg::RegTensor<uint32_t>&)q);
-        Reg::Pack((Reg::RegTensor<uint8_t>&)q, (Reg::RegTensor<uint16_t>&)q);
-        Reg::DataCopy(outCodes + j, (Reg::RegTensor<int8_t>&)q, bytes);
-    }
-}
-
 __simd_vf__ inline void ExpertSwiGlu(__ubuf__ half* interleaved, __ubuf__ half* output,
                                     uint16_t rows) {
     auto live = Reg::CreateMask<float>();
@@ -145,6 +54,271 @@ __simd_vf__ inline void Normalize(__ubuf__ half* act,__ubuf__ int8_t* codes,__ub
             Reg::Pack((Reg::RegTensor<uint16_t>&)q,(Reg::RegTensor<uint32_t>&)q);
             Reg::Pack((Reg::RegTensor<uint8_t>&)q,(Reg::RegTensor<uint16_t>&)q);
             Reg::DataCopy(codes+r*512+j,(Reg::RegTensor<int8_t>&)q,bytes);
+        }
+    }
+}
+
+// Separate __simd_vf__ for 2-row quarter post-processing (<= 10 params -> zero param spill, zero DSB).
+// Stores FP16-rounded activations as FP32 in rp0[0..511] / rp0[512..1023] so Pass 2 avoids 16x DIST_UNPACK_B16 + VCAST(h->f)!
+template<bool DoFinish>
+__simd_vf__ inline void UpPairQuarterVF(__ubuf__ int32_t* dp, __ubuf__ float* spQ,
+                                        __ubuf__ float* tp0, __ubuf__ float* tp1,
+                                        __ubuf__ float* rp0, __ubuf__ float* mp0,
+                                        __ubuf__ int8_t* cp0, __ubuf__ int8_t* cp1,
+                                        __ubuf__ float* outSp0, __ubuf__ float* outSp1,
+                                        uint16_t qCol) {
+    auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
+    static constexpr Reg::CastTrait i2f = {Reg::RegLayout::UNKNOWN, Reg::SatMode::UNKNOWN,
+                                           Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    static constexpr Reg::CastTrait promote = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
+                                               Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
+    static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
+                                           Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    __ubuf__ float* rp1 = rp0 + 512;
+    __ubuf__ float* mp1 = mp0 + 64;
+    Reg::RegTensor<float> tok0, tok1, max0, max1;
+    Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(tok0, tp0);
+    Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(tok1, tp1);
+    if constexpr (!DoFinish) {
+        if (qCol == 0) {
+            Reg::Duplicate(max0, 0.0f, all);
+            Reg::Duplicate(max1, 0.0f, all);
+        } else {
+            Reg::DataCopy(max0, mp0);
+            Reg::DataCopy(max1, mp1);
+        }
+    } else {
+        Reg::DataCopy(max0, mp0);
+        Reg::DataCopy(max1, mp1);
+    }
+    __ubuf__ float* rp0Dst = rp0 + (DoFinish ? static_cast<uint16_t>(384) : qCol);
+    __ubuf__ float* rp1Dst = rp1 + (DoFinish ? static_cast<uint16_t>(384) : qCol);
+    #pragma clang loop unroll(disable)
+    for (uint16_t j = 0; j < 128; j += 64) {
+        Reg::RegTensor<float> sG, sU, t0, t1, t2, t3, g0, g1, u0, u1;
+        Reg::RegTensor<int32_t> d0, d1, d2, d3;
+        __ubuf__ float* spCur = spQ + j;
+        __ubuf__ int32_t* dpCur = dp + j;
+        Reg::DataCopy(sG, spCur);
+        Reg::DataCopy(d0, dpCur);
+        Reg::DataCopy(d1, dpCur + 1024);
+        Reg::DataCopy(sU, spCur + 512);
+        Reg::DataCopy(d2, dpCur + 2048);
+        Reg::DataCopy(d3, dpCur + 3072);
+        Reg::Cast<float, int32_t, i2f>(t0, d0, all);
+        Reg::Cast<float, int32_t, i2f>(t1, d1, all);
+        Reg::Cast<float, int32_t, i2f>(t2, d2, all);
+        Reg::Cast<float, int32_t, i2f>(t3, d3, all);
+        Reg::Mul(g0, t0, sG, all);
+        Reg::Mul(g1, t1, sG, all);
+        Reg::Mul(u0, t2, sU, all);
+        Reg::Mul(u1, t3, sU, all);
+        #pragma clang loop unroll(disable)
+        for (uint16_t g = 1; g < 8; ++g) {
+            spCur += 1024;
+            dpCur += 128;
+            Reg::DataCopy(sG, spCur);
+            Reg::DataCopy(d0, dpCur);
+            Reg::DataCopy(d1, dpCur + 1024);
+            Reg::DataCopy(sU, spCur + 512);
+            Reg::DataCopy(d2, dpCur + 2048);
+            Reg::DataCopy(d3, dpCur + 3072);
+            Reg::Cast<float, int32_t, i2f>(t0, d0, all);
+            Reg::Cast<float, int32_t, i2f>(t1, d1, all);
+            Reg::Cast<float, int32_t, i2f>(t2, d2, all);
+            Reg::Cast<float, int32_t, i2f>(t3, d3, all);
+            Reg::MulAddDst(g0, t0, sG, all);
+            Reg::MulAddDst(g1, t1, sG, all);
+            Reg::MulAddDst(u0, t2, sU, all);
+            Reg::MulAddDst(u1, t3, sU, all);
+        }
+        Reg::RegTensor<half> hG0, hG1, hU0, hU1;
+        Reg::Mul(g0, g0, tok0, all); Reg::Mul(g1, g1, tok1, all);
+        Reg::Mul(u0, u0, tok0, all); Reg::Mul(u1, u1, tok1, all);
+        Reg::Cast<half, float, f2h>(hG0, g0, all); Reg::Cast<half, float, f2h>(hG1, g1, all);
+        Reg::Cast<half, float, f2h>(hU0, u0, all); Reg::Cast<half, float, f2h>(hU1, u1, all);
+        Reg::Cast<float, half, promote>(g0, hG0, all); Reg::Cast<float, half, promote>(g1, hG1, all);
+        Reg::Cast<float, half, promote>(u0, hU0, all); Reg::Cast<float, half, promote>(u1, hU1, all);
+        Reg::Muls(sG, g0, -1.0f, all); Reg::Muls(sU, g1, -1.0f, all);
+        Reg::Exp(sG, sG, all);         Reg::Exp(sU, sU, all);
+        Reg::Adds(sG, sG, 1.0f, all);  Reg::Adds(sU, sU, 1.0f, all);
+        Reg::Div(t0, g0, sG, all);     Reg::Div(t1, g1, sU, all);
+        Reg::Mul(t0, t0, u0, all);     Reg::Mul(t1, t1, u1, all);
+        Reg::Cast<half, float, f2h>(hG0, t0, all); Reg::Cast<half, float, f2h>(hG1, t1, all);
+        Reg::Cast<float, half, promote>(t0, hG0, all); Reg::Cast<float, half, promote>(t1, hG1, all);
+        Reg::DataCopy(rp0Dst + j, t0, all);
+        Reg::DataCopy(rp1Dst + j, t1, all);
+        Reg::Abs(t0, t0, all);         Reg::Abs(t1, t1, all);
+        Reg::Max(max0, max0, t0, all); Reg::Max(max1, max1, t1, all);
+    }
+    if constexpr (!DoFinish) {
+        Reg::DataCopy(mp0, max0, all);
+        Reg::DataCopy(mp1, max1, all);
+        (void)cp0; (void)cp1; (void)outSp0; (void)outSp1;
+    } else {
+        uint32_t lanes = 64;
+        auto bytes = Reg::UpdateMask<uint8_t>(lanes);
+        static constexpr Reg::CastTrait nearest = {Reg::RegLayout::UNKNOWN, Reg::SatMode::SAT,
+                                                   Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+        Reg::RegTensor<float> red0, red1, a0, a1, sc0, sc1, zero, one, limit, den0, den1, inv0, inv1;
+        Reg::MaskReg pos0, pos1;
+        Reg::Duplicate(zero, 0.0f, all);
+        Reg::Duplicate(one, 1.0f, all);
+        Reg::Duplicate(limit, 127.0f, all);
+        Reg::ReduceMax(red0, max0, all);
+        Reg::ReduceMax(red1, max1, all);
+        Reg::Duplicate(a0, red0, all);
+        Reg::Duplicate(a1, red1, all);
+        Reg::Muls(sc0, a0, 1.0f / 127.0f, all);
+        Reg::Muls(sc1, a1, 1.0f / 127.0f, all);
+        Reg::DataCopy<float, Reg::StoreDist::DIST_FIRST_ELEMENT_B32>(outSp0, sc0, all);
+        Reg::DataCopy<float, Reg::StoreDist::DIST_FIRST_ELEMENT_B32>(outSp1, sc1, all);
+        Reg::Compare<float, CMPMODE::GT>(pos0, a0, zero, all);
+        Reg::Compare<float, CMPMODE::GT>(pos1, a1, zero, all);
+        Reg::Select(den0, a0, one, pos0);
+        Reg::Select(den1, a1, one, pos1);
+        Reg::Div(inv0, limit, den0, all);
+        Reg::Div(inv1, limit, den1, all);
+        Reg::LocalMemBar<Reg::MemType::VEC_STORE, Reg::MemType::VEC_LOAD>();
+
+        #pragma clang loop unroll(disable)
+        for (uint16_t j = 0; j < 512; j += 128) {
+            Reg::RegTensor<float> fp0, fp1, fp2, fp3, val0, val1, val2, val3;
+            Reg::RegTensor<int32_t> q0, q1, q2, q3;
+            Reg::DataCopy(fp0, rp0 + j);      Reg::DataCopy(fp1, rp0 + j + 64);
+            Reg::DataCopy(fp2, rp1 + j);      Reg::DataCopy(fp3, rp1 + j + 64);
+            Reg::Mul(val0, fp0, inv0, all);   Reg::Mul(val1, fp1, inv0, all);
+            Reg::Mul(val2, fp2, inv1, all);   Reg::Mul(val3, fp3, inv1, all);
+            Reg::Cast<int32_t, float, nearest>(q0, val0, all);
+            Reg::Cast<int32_t, float, nearest>(q1, val1, all);
+            Reg::Cast<int32_t, float, nearest>(q2, val2, all);
+            Reg::Cast<int32_t, float, nearest>(q3, val3, all);
+            Reg::Pack((Reg::RegTensor<uint16_t>&)q0, (Reg::RegTensor<uint32_t>&)q0);
+            Reg::Pack((Reg::RegTensor<uint16_t>&)q1, (Reg::RegTensor<uint32_t>&)q1);
+            Reg::Pack((Reg::RegTensor<uint16_t>&)q2, (Reg::RegTensor<uint32_t>&)q2);
+            Reg::Pack((Reg::RegTensor<uint16_t>&)q3, (Reg::RegTensor<uint32_t>&)q3);
+            Reg::Pack((Reg::RegTensor<uint8_t>&)q0, (Reg::RegTensor<uint16_t>&)q0);
+            Reg::Pack((Reg::RegTensor<uint8_t>&)q1, (Reg::RegTensor<uint16_t>&)q1);
+            Reg::Pack((Reg::RegTensor<uint8_t>&)q2, (Reg::RegTensor<uint16_t>&)q2);
+            Reg::Pack((Reg::RegTensor<uint8_t>&)q3, (Reg::RegTensor<uint16_t>&)q3);
+            Reg::DataCopy(cp0 + j,      (Reg::RegTensor<int8_t>&)q0, bytes);
+            Reg::DataCopy(cp0 + j + 64, (Reg::RegTensor<int8_t>&)q1, bytes);
+            Reg::DataCopy(cp1 + j,      (Reg::RegTensor<int8_t>&)q2, bytes);
+            Reg::DataCopy(cp1 + j + 64, (Reg::RegTensor<int8_t>&)q3, bytes);
+        }
+    }
+}
+
+template<bool DoFinish>
+__simd_vf__ inline void UpSingleHalfVF(__ubuf__ int32_t* dp, __ubuf__ float* spH,
+                                       __ubuf__ float* tp, __ubuf__ float* rp,
+                                       __ubuf__ float* mp, __ubuf__ int8_t* cp,
+                                       __ubuf__ float* outSp) {
+    auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
+    static constexpr Reg::CastTrait i2f = {Reg::RegLayout::UNKNOWN, Reg::SatMode::UNKNOWN,
+                                           Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    static constexpr Reg::CastTrait promote = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
+                                               Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
+    static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
+                                           Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    Reg::RegTensor<float> token, maxFp;
+    Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(token, tp);
+    if constexpr (!DoFinish) {
+        Reg::Duplicate(maxFp, 0.0f, all);
+    } else {
+        Reg::DataCopy(maxFp, mp);
+    }
+    __ubuf__ float* rpDst = DoFinish ? (rp + 256) : rp;
+    #pragma clang loop unroll(disable)
+    for (uint16_t j = 0; j < 256; j += 128) {
+        Reg::RegTensor<float> s0, s1, t0, t1, gSum0, gSum1, uSum0, uSum1;
+        Reg::RegTensor<int32_t> d0, d1;
+        __ubuf__ float* spCur = spH + j;
+        __ubuf__ int32_t* dpCur = dp + j;
+        Reg::DataCopy(s0, spCur);         Reg::DataCopy(d0, dpCur);
+        Reg::DataCopy(s1, spCur + 64);    Reg::DataCopy(d1, dpCur + 64);
+        Reg::Cast<float, int32_t, i2f>(t0, d0, all);
+        Reg::Cast<float, int32_t, i2f>(t1, d1, all);
+        Reg::Mul(gSum0, t0, s0, all);
+        Reg::Mul(gSum1, t1, s1, all);
+        Reg::DataCopy(s0, spCur + 512);   Reg::DataCopy(d0, dpCur + 2048);
+        Reg::DataCopy(s1, spCur + 576);   Reg::DataCopy(d1, dpCur + 2112);
+        Reg::Cast<float, int32_t, i2f>(t0, d0, all);
+        Reg::Cast<float, int32_t, i2f>(t1, d1, all);
+        Reg::Mul(uSum0, t0, s0, all);
+        Reg::Mul(uSum1, t1, s1, all);
+        #pragma clang loop unroll(disable)
+        for (uint16_t g = 1; g < 8; ++g) {
+            spCur += 1024;
+            dpCur += 256;
+            Reg::DataCopy(s0, spCur);         Reg::DataCopy(d0, dpCur);
+            Reg::DataCopy(s1, spCur + 64);    Reg::DataCopy(d1, dpCur + 64);
+            Reg::Cast<float, int32_t, i2f>(t0, d0, all);
+            Reg::Cast<float, int32_t, i2f>(t1, d1, all);
+            Reg::MulAddDst(gSum0, t0, s0, all);
+            Reg::MulAddDst(gSum1, t1, s1, all);
+            Reg::DataCopy(s0, spCur + 512);   Reg::DataCopy(d0, dpCur + 2048);
+            Reg::DataCopy(s1, spCur + 576);   Reg::DataCopy(d1, dpCur + 2112);
+            Reg::Cast<float, int32_t, i2f>(t0, d0, all);
+            Reg::Cast<float, int32_t, i2f>(t1, d1, all);
+            Reg::MulAddDst(uSum0, t0, s0, all);
+            Reg::MulAddDst(uSum1, t1, s1, all);
+        }
+        Reg::RegTensor<half> hG0, hG1, hU0, hU1;
+        Reg::Mul(gSum0, gSum0, token, all); Reg::Mul(gSum1, gSum1, token, all);
+        Reg::Mul(uSum0, uSum0, token, all); Reg::Mul(uSum1, uSum1, token, all);
+        Reg::Cast<half, float, f2h>(hG0, gSum0, all); Reg::Cast<half, float, f2h>(hG1, gSum1, all);
+        Reg::Cast<half, float, f2h>(hU0, uSum0, all); Reg::Cast<half, float, f2h>(hU1, uSum1, all);
+        Reg::Cast<float, half, promote>(gSum0, hG0, all); Reg::Cast<float, half, promote>(gSum1, hG1, all);
+        Reg::Cast<float, half, promote>(uSum0, hU0, all); Reg::Cast<float, half, promote>(uSum1, hU1, all);
+        Reg::Muls(s0, gSum0, -1.0f, all); Reg::Muls(s1, gSum1, -1.0f, all);
+        Reg::Exp(s0, s0, all);            Reg::Exp(s1, s1, all);
+        Reg::Adds(s0, s0, 1.0f, all);     Reg::Adds(s1, s1, 1.0f, all);
+        Reg::Div(t0, gSum0, s0, all);     Reg::Div(t1, gSum1, s1, all);
+        Reg::Mul(t0, t0, uSum0, all);     Reg::Mul(t1, t1, uSum1, all);
+        Reg::Cast<half, float, f2h>(hG0, t0, all); Reg::Cast<half, float, f2h>(hG1, t1, all);
+        Reg::Cast<float, half, promote>(t0, hG0, all); Reg::Cast<float, half, promote>(t1, hG1, all);
+        Reg::DataCopy(rpDst + j,      t0, all);
+        Reg::DataCopy(rpDst + j + 64, t1, all);
+        Reg::Abs(t0, t0, all);            Reg::Abs(t1, t1, all);
+        Reg::Max(maxFp, maxFp, t0, all);  Reg::Max(maxFp, maxFp, t1, all);
+    }
+    if constexpr (!DoFinish) {
+        Reg::DataCopy(mp, maxFp, all);
+        (void)cp; (void)outSp;
+    } else {
+        uint32_t lanes = 64;
+        auto bytes = Reg::UpdateMask<uint8_t>(lanes);
+        static constexpr Reg::CastTrait nearest = {Reg::RegLayout::UNKNOWN, Reg::SatMode::SAT,
+                                                   Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+        Reg::RegTensor<float> redMax, a, scOut, zero, one, limit, den, inv;
+        Reg::MaskReg positive;
+        Reg::Duplicate(zero, 0.0f, all);
+        Reg::Duplicate(one, 1.0f, all);
+        Reg::Duplicate(limit, 127.0f, all);
+        Reg::ReduceMax(redMax, maxFp, all);
+        Reg::Duplicate(a, redMax, all);
+        Reg::Muls(scOut, a, 1.0f / 127.0f, all);
+        Reg::DataCopy<float, Reg::StoreDist::DIST_FIRST_ELEMENT_B32>(outSp, scOut, all);
+        Reg::Compare<float, CMPMODE::GT>(positive, a, zero, all);
+        Reg::Select(den, a, one, positive);
+        Reg::Div(inv, limit, den, all);
+        Reg::LocalMemBar<Reg::MemType::VEC_STORE, Reg::MemType::VEC_LOAD>();
+
+        #pragma clang loop unroll(disable)
+        for (uint16_t j = 0; j < 512; j += 128) {
+            Reg::RegTensor<float> fp0, fp1, val0, val1;
+            Reg::RegTensor<int32_t> q0, q1;
+            Reg::DataCopy(fp0, rp + j);      Reg::DataCopy(fp1, rp + j + 64);
+            Reg::Mul(val0, fp0, inv, all);   Reg::Mul(val1, fp1, inv, all);
+            Reg::Cast<int32_t, float, nearest>(q0, val0, all);
+            Reg::Cast<int32_t, float, nearest>(q1, val1, all);
+            Reg::Pack((Reg::RegTensor<uint16_t>&)q0, (Reg::RegTensor<uint32_t>&)q0);
+            Reg::Pack((Reg::RegTensor<uint16_t>&)q1, (Reg::RegTensor<uint32_t>&)q1);
+            Reg::Pack((Reg::RegTensor<uint8_t>&)q0, (Reg::RegTensor<uint16_t>&)q0);
+            Reg::Pack((Reg::RegTensor<uint8_t>&)q1, (Reg::RegTensor<uint16_t>&)q1);
+            Reg::DataCopy(cp + j,      (Reg::RegTensor<int8_t>&)q0, bytes);
+            Reg::DataCopy(cp + j + 64, (Reg::RegTensor<int8_t>&)q1, bytes);
         }
     }
 }
@@ -603,23 +777,32 @@ class ExpertTile {
         return {packed >> 16, (packed >> 5) & 0x7ffU, (packed & 0x1fU) + 1U};
     }
 
-    __aicore__ inline void upFetchActivationSlice(uint32_t row, uint32_t valid, uint32_t slot,
-                                                  LocalTensor<int8_t>& lhsBase,
-                                                  LocalTensor<int8_t>& caBase) {
-        constexpr uint32_t actBytes = K * 16;
+    __aicore__ inline void upStartLhsCopy(uint32_t row, uint32_t valid, LocalTensor<int8_t>& lhsBase) {
         Nd2NzParams change{};
         change.ndNum = 1; change.nValue = valid; change.dValue = K;
         change.srcDValue = K; change.dstNzC0Stride = 16; change.dstNzNStride = 1;
-        WaitFlag<HardEvent::MTE1_MTE2>(slot);
-        DataCopy(lhsBase[slot * actBytes], x[row * K], change);
-        SetFlag<HardEvent::MTE2_MTE1>(slot);
-        WaitFlag<HardEvent::MTE2_MTE1>(slot);
+        WaitFlag<HardEvent::MTE1_MTE2>(0);
+        DataCopy(lhsBase, x[row * K], change);
+        SetFlag<HardEvent::MTE2_MTE1>(0);
+    }
+
+    __aicore__ inline void upFinishLhsToCa(uint32_t caSlot, LocalTensor<int8_t>& lhsBase,
+                                           LocalTensor<int8_t>& caBase) {
+        constexpr uint32_t actBytes = K * 16;
+        WaitFlag<HardEvent::MTE2_MTE1>(0);
         // TPipe::Init() reserves HardEvent::M_MTE1 IDs 0,1,2 on KirinX90 silicon.
-        WaitFlag<HardEvent::M_MTE1>(4 + slot);
-        LoadData(caBase[slot * actBytes], lhsBase[slot * actBytes],
+        WaitFlag<HardEvent::M_MTE1>(4 + caSlot);
+        LoadData(caBase[caSlot * actBytes], lhsBase,
                  {0, static_cast<uint8_t>(K / 32), 1, 0, 0, false, 0});
-        SetFlag<HardEvent::MTE1_MTE2>(slot);
-        SetFlag<HardEvent::MTE1_M>(slot);
+        SetFlag<HardEvent::MTE1_MTE2>(0);
+        SetFlag<HardEvent::MTE1_M>(caSlot);
+    }
+
+    __aicore__ inline void upFetchActivationSlice(uint32_t row, uint32_t valid, uint32_t caSlot,
+                                                  LocalTensor<int8_t>& lhsBase,
+                                                  LocalTensor<int8_t>& caBase) {
+        upStartLhsCopy(row, valid, lhsBase);
+        upFinishLhsToCa(caSlot, lhsBase, caBase);
     }
 
     __aicore__ inline void upLoadWeightStep(uint32_t expert, uint32_t step, uint32_t bSlot,
@@ -640,145 +823,172 @@ class ExpertTile {
         SetFlag<HardEvent::MTE2_V>(scSlot);
     }
 
-    __aicore__ inline void upRunPostRow(const Tile& pt, uint32_t pRelayRow, uint32_t pSlot, uint32_t r,
-                                        LocalTensor<int32_t>& relBase, LocalTensor<int32_t>& dotUB,
-                                        LocalTensor<float>& scalesBase, LocalTensor<float>& tokensLocal,
-                                        LocalTensor<half>& roundedTmp, LocalTensor<float>& invTmp,
-                                        LocalTensor<int8_t>& codesBase) {
-        constexpr uint32_t upRelayRows = 30;
-        constexpr uint32_t scaleElems = G * W;
-        constexpr uint32_t codeSlotBytes = tensorRows * activationWidth + tensorRows * sizeof(float);
-        const uint32_t localRow = r & 15U;
-        WaitFlag<HardEvent::V_MTE1>(0);
-        DataCopy(dotUB, relBase[(pRelayRow + r) * W],
-                 DataCopyParams{static_cast<uint16_t>(G), static_cast<uint16_t>(W / 8),
-                                static_cast<uint16_t>((upRelayRows - 1) * (W / 8)), 0});
-        SetFlag<HardEvent::MTE1_V>(0);
-        WaitFlag<HardEvent::MTE1_V>(0);
-        if (r == 0) {
-            WaitFlag<HardEvent::MTE2_V>(pSlot);
-        }
-        if (localRow == 0) {
-            WaitFlag<HardEvent::MTE3_V>(pSlot);
-        }
-        auto codesDst = codesBase[pSlot * codeSlotBytes];
-        auto scalesDst = codesDst[tensorRows * activationWidth].template ReinterpretCast<float>();
-        auto dp = (__ubuf__ int32_t*)dotUB.GetPhyAddr();
-        auto sp = (__ubuf__ float*)scalesBase[pSlot * scaleElems].GetPhyAddr();
-        auto tp = (__ubuf__ float*)tokensLocal[pt.row + r].GetPhyAddr();
-        auto rp = (__ubuf__ half*)roundedTmp.GetPhyAddr();
-        auto ip = (__ubuf__ float*)invTmp.GetPhyAddr();
-        auto cp = (__ubuf__ int8_t*)codesDst[localRow * activationWidth].GetPhyAddr();
-        auto outSp = (__ubuf__ float*)scalesDst[localRow].GetPhyAddr();
-        __VEC_SCOPE__ {
-            auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
-            static constexpr Reg::CastTrait i2f = {Reg::RegLayout::UNKNOWN, Reg::SatMode::UNKNOWN,
-                                                   Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-            static constexpr Reg::CastTrait promote = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
-                                                       Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
-            static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
-                                                   Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-            Reg::RegTensor<float> token, maxFp, zero;
-            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(token, tp);
-            Reg::Duplicate(maxFp, 0.0f, all);
-            Reg::Duplicate(zero, 0.0f, all);
-            for (uint16_t j = 0; j < 512; j += 64) {
-                Reg::RegTensor<float> scale, term, gateSum, upSum, gate, up, denom, act, actF, absAct;
-                Reg::RegTensor<int32_t> dot;
-                Reg::RegTensor<half> hGate, hUp, hAct;
-                Reg::DataCopy(scale, sp + j);
-                Reg::DataCopy(dot, dp + j);
-                Reg::Cast<float, int32_t, i2f>(term, dot, all);
-                Reg::Mul(gateSum, term, scale, all);
-                for (uint16_t g = 1; g < 8; ++g) {
-                    Reg::DataCopy(scale, sp + g * 1024 + j);
-                    Reg::DataCopy(dot, dp + g * 1024 + j);
-                    Reg::Cast<float, int32_t, i2f>(term, dot, all);
-                    Reg::Mul(term, term, scale, all);
-                    Reg::Add(gateSum, gateSum, term, all);
-                }
-                Reg::Mul(gateSum, gateSum, token, all);
-                Reg::Cast<half, float, f2h>(hGate, gateSum, all);
-                Reg::Cast<float, half, promote>(gate, hGate, all);
+        // Quarter-paced UpPostUnit scheduler:
+        // Splits each 2-row pair into 4 quarters (q=0..3) and each odd single row into 2 halves (q=0..1),
+        // executing at most 1 quarter per weight step on <=16-row tiles so Scalar NEVER starves MTE2,
+        // and prefetching dotUB[u+2] ACROSS pair boundaries to eliminate inter-pair cold MTE1 stalls!
+        struct UpPostPlan {
+            uint32_t units[64];
+            uint32_t numUnits;
+            uint32_t drainUnits;
+            uint32_t unitDone;
+            bool finished;
+        };
 
-                Reg::DataCopy(scale, sp + 512 + j);
-                Reg::DataCopy(dot, dp + 512 + j);
-                Reg::Cast<float, int32_t, i2f>(term, dot, all);
-                Reg::Mul(upSum, term, scale, all);
-                for (uint16_t g = 1; g < 8; ++g) {
-                    Reg::DataCopy(scale, sp + g * 1024 + 512 + j);
-                    Reg::DataCopy(dot, dp + g * 1024 + 512 + j);
-                    Reg::Cast<float, int32_t, i2f>(term, dot, all);
-                    Reg::Mul(term, term, scale, all);
-                    Reg::Add(upSum, upSum, term, all);
-                }
-                Reg::Mul(upSum, upSum, token, all);
-                Reg::Cast<half, float, f2h>(hUp, upSum, all);
-                Reg::Cast<float, half, promote>(up, hUp, all);
+        __aicore__ inline static uint32_t packUpUnit(uint32_t isPair, uint32_t q, uint32_t r0, uint32_t r1,
+                                                     uint32_t isChunkStart, uint32_t isChunkEnd) {
+            return (isPair << 31) | (q << 29) | (isChunkEnd << 11) | (isChunkStart << 10) | (r1 << 5) | r0;
+        }
 
-                Reg::Muls(denom, gate, -1.0f, all);
-                Reg::Exp(denom, denom, all);
-                Reg::Adds(denom, denom, 1.0f, all);
-                Reg::Div(act, gate, denom, all);
-                Reg::Mul(act, act, up, all);
-                Reg::Cast<half, float, f2h>(hAct, act, all);
-                Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(rp + j, hAct, all);
-                Reg::Cast<float, half, promote>(actF, hAct, all);
-                Reg::Abs(absAct, actF, all);
-                Reg::Max(maxFp, maxFp, absAct, all);
-            }
-            Reg::RegTensor<float> redMax, a, scOut, one, limit, den, inv;
-            Reg::MaskReg positive;
-            Reg::ReduceMax(redMax, maxFp, all);
-            Reg::Duplicate(a, redMax, all);
-            Reg::Duplicate(one, 1.0f, all);
-            Reg::Duplicate(limit, 127.0f, all);
-            Reg::Muls(scOut, a, 1.0f / 127.0f, all);
-            Reg::DataCopy<float, Reg::StoreDist::DIST_FIRST_ELEMENT_B32>(outSp, scOut, all);
-            Reg::Compare<float, CMPMODE::GT>(positive, a, zero, all);
-            Reg::Select(den, a, one, positive);
-            Reg::Div(inv, limit, den, all);
-            Reg::DataCopy<float, Reg::StoreDist::DIST_FIRST_ELEMENT_B32>(ip, inv, all);
-        }
-        SetFlag<HardEvent::V_MTE1>(0);
-        if (r == pt.valid - 1) {
-            SetFlag<HardEvent::V_MTE2>(pSlot);
-        }
-        PipeBarrier<PIPE_V>();
-        __VEC_SCOPE__ {
-            auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
-            uint32_t lanes = 64;
-            auto bytes = Reg::UpdateMask<uint8_t>(lanes);
-            static constexpr Reg::CastTrait promote = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
-                                                       Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
-            static constexpr Reg::CastTrait nearest = {Reg::RegLayout::UNKNOWN, Reg::SatMode::SAT,
-                                                       Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-            Reg::RegTensor<float> inv;
-            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(inv, ip);
-            for (uint16_t j = 0; j < 512; j += 64) {
-                Reg::RegTensor<half> v;
-                Reg::RegTensor<float> fp, val;
-                Reg::RegTensor<int32_t> q;
-                Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(v, rp + j);
-                Reg::Cast<float, half, promote>(fp, v, all);
-                Reg::Mul(val, fp, inv, all);
-                Reg::Cast<int32_t, float, nearest>(q, val, all);
-                Reg::Pack((Reg::RegTensor<uint16_t>&)q, (Reg::RegTensor<uint32_t>&)q);
-                Reg::Pack((Reg::RegTensor<uint8_t>&)q, (Reg::RegTensor<uint16_t>&)q);
-                Reg::DataCopy(cp + j, (Reg::RegTensor<int8_t>&)q, bytes);
+        __aicore__ inline void upBuildPostPlan(const Tile& pt, bool reverse, uint32_t drainCount, UpPostPlan& plan) {
+            plan.numUnits = 0;
+            plan.drainUnits = 0;
+            plan.unitDone = 0;
+            plan.finished = false;
+            for (uint32_t stepIdx = 0; stepIdx < pt.valid; ) {
+                if (stepIdx + 2U <= pt.valid) {
+                    const uint32_t r0 = reverse ? (pt.valid - 1U - stepIdx) : stepIdx;
+                    const uint32_t r1 = reverse ? (r0 - 1U) : (r0 + 1U);
+                    if ((r0 >> 4) == (r1 >> 4)) {
+                        const uint32_t lr0 = r0 & 15U;
+                        const uint32_t lr1 = r1 & 15U;
+                        const uint32_t cStart = (reverse ? (r0 == pt.valid - 1U || lr0 == 15U) : (lr0 == 0U)) ? 1U : 0U;
+                        const uint32_t cEnd = (reverse ? (lr1 == 0U) : (lr1 == 15U || r1 == pt.valid - 1U)) ? 1U : 0U;
+                        plan.units[plan.numUnits++] = packUpUnit(1U, 0U, r0, r1, 0U, 0U);
+                        plan.units[plan.numUnits++] = packUpUnit(1U, 1U, r0, r1, 0U, 0U);
+                        plan.units[plan.numUnits++] = packUpUnit(1U, 2U, r0, r1, 0U, 0U);
+                        plan.units[plan.numUnits++] = packUpUnit(1U, 3U, r0, r1, cStart, cEnd);
+                        stepIdx += 2U;
+                        if (drainCount > 0U && plan.drainUnits == 0U && stepIdx >= drainCount) {
+                            plan.drainUnits = plan.numUnits;
+                        }
+                        continue;
+                    }
+                }
+                const uint32_t r = reverse ? (pt.valid - 1U - stepIdx) : stepIdx;
+                const uint32_t lr = r & 15U;
+                const uint32_t cStart = (reverse ? (r == pt.valid - 1U || lr == 15U) : (lr == 0U)) ? 1U : 0U;
+                const uint32_t cEnd = (reverse ? (lr == 0U) : (lr == 15U || r == pt.valid - 1U)) ? 1U : 0U;
+                plan.units[plan.numUnits++] = packUpUnit(0U, 0U, r, 0U, 0U, 0U);
+                plan.units[plan.numUnits++] = packUpUnit(0U, 1U, r, 0U, cStart, cEnd);
+                stepIdx += 1U;
+                if (drainCount > 0U && plan.drainUnits == 0U && stepIdx >= drainCount) {
+                    plan.drainUnits = plan.numUnits;
+                }
             }
         }
-        if (localRow == 15U || r == pt.valid - 1) {
-            const uint32_t chunkBase = r & ~15U;
-            const uint32_t chunkRows = localRow + 1U;
-            SetFlag<HardEvent::V_MTE3>(pSlot);
-            WaitFlag<HardEvent::V_MTE3>(pSlot);
-            DataCopy(outputCodes[(pt.row + chunkBase) * activationWidth], codesDst, chunkRows * activationWidth);
-            DataCopyExtParams copy{1, static_cast<uint32_t>(chunkRows * sizeof(float)), 0, 0, 0};
-            DataCopyPad(outputScales[pt.row + chunkBase], scalesDst, copy);
-            SetFlag<HardEvent::MTE3_V>(pSlot);
+
+        __aicore__ inline void upLoadUnit(uint32_t uDesc, uint32_t pRelayRow, uint32_t dSlot,
+                                          LocalTensor<int32_t>& relBase, LocalTensor<int32_t>& dotUB) {
+            constexpr uint32_t upRelayRows = 31;
+            constexpr uint32_t halfDotElems = G * 512;  // 4096 int32s = 16 KiB
+            auto dst = dotUB[dSlot * halfDotElems];
+            const uint32_t isPair = uDesc >> 31;
+            const uint32_t q = (uDesc >> 29) & 3U;
+            const uint32_t r0 = uDesc & 31U;
+            WaitFlag<HardEvent::V_MTE1>(dSlot);
+            if (isPair) {
+                const uint32_t r1 = (uDesc >> 5) & 31U;
+                const uint32_t col = q * 128U;
+                const DataCopyParams qCopy{static_cast<uint16_t>(G), static_cast<uint16_t>(128 / 8),
+                                           static_cast<uint16_t>((upRelayRows * W - 128) / 8), 0};
+                DataCopy(dst[0],    relBase[(pRelayRow + r0) * W + col],       qCopy);
+                DataCopy(dst[1024], relBase[(pRelayRow + r1) * W + col],       qCopy);
+                DataCopy(dst[2048], relBase[(pRelayRow + r0) * W + 512 + col], qCopy);
+                DataCopy(dst[3072], relBase[(pRelayRow + r1) * W + 512 + col], qCopy);
+            } else {
+                const uint32_t col = q * 256U;
+                const DataCopyParams hCopy{static_cast<uint16_t>(G), static_cast<uint16_t>(256 / 8),
+                                           static_cast<uint16_t>((upRelayRows * W - 256) / 8), 0};
+                DataCopy(dst[0],    relBase[(pRelayRow + r0) * W + col],       hCopy);
+                DataCopy(dst[2048], relBase[(pRelayRow + r0) * W + 512 + col], hCopy);
+            }
+            SetFlag<HardEvent::MTE1_V>(dSlot);
         }
-    }
+
+        __aicore__ inline void upExecOneUnit(UpPostPlan& plan, const Tile& pt, uint32_t pRelayRow, uint32_t pSlot,
+                                             LocalTensor<int32_t>& relBase, LocalTensor<int32_t>& dotUB,
+                                             LocalTensor<float>& scalesBase, LocalTensor<float>& tokensLocal,
+                                             LocalTensor<float>& roundedTmp, LocalTensor<float>& invTmp,
+                                             LocalTensor<int8_t>& codesBase) {
+            constexpr uint32_t scaleElems = G * W;
+            constexpr uint32_t halfDotElems = G * 512;
+            constexpr uint32_t codeSlotBytes = tensorRows * activationWidth + tensorRows * sizeof(float);
+            const uint32_t uIdx = plan.unitDone;
+            const uint32_t dSlot = uIdx & 1U;
+            const uint32_t uDesc = plan.units[uIdx];
+            const uint32_t isPair = uDesc >> 31;
+            const uint32_t q = (uDesc >> 29) & 3U;
+            const uint32_t r0 = uDesc & 31U;
+            const uint32_t r1 = (uDesc >> 5) & 31U;
+            const bool isChunkStart = ((uDesc >> 10) & 1U) != 0U;
+            const bool isChunkEnd = ((uDesc >> 11) & 1U) != 0U;
+
+            auto codesDst = codesBase[pSlot * codeSlotBytes];
+            auto scalesDst = codesDst[tensorRows * activationWidth].template ReinterpretCast<float>();
+            auto dp = (__ubuf__ int32_t*)dotUB[dSlot * halfDotElems].GetPhyAddr();
+            auto spBase = (__ubuf__ float*)scalesBase[pSlot * scaleElems].GetPhyAddr();
+            auto rp0 = (__ubuf__ float*)roundedTmp[0].GetPhyAddr();
+            auto mp0 = (__ubuf__ float*)invTmp[0].GetPhyAddr();
+
+            WaitFlag<HardEvent::MTE1_V>(dSlot);
+            if (uIdx == 0U) WaitFlag<HardEvent::MTE2_V>(pSlot);
+            if (q > 0U) PipeBarrier<PIPE_V>();
+            if (isChunkStart) WaitFlag<HardEvent::MTE3_V>(pSlot);
+
+            if (isPair) {
+                auto tp0 = (__ubuf__ float*)tokensLocal[pt.row + r0].GetPhyAddr();
+                auto tp1 = (__ubuf__ float*)tokensLocal[pt.row + r1].GetPhyAddr();
+                const uint16_t col = static_cast<uint16_t>(q * 128U);
+                if (q < 3U) {
+                    UpPairQuarterVF<false>(dp, spBase + col, tp0, tp1, rp0, mp0,
+                                           (__ubuf__ int8_t*)codesDst.GetPhyAddr(),
+                                           (__ubuf__ int8_t*)codesDst.GetPhyAddr(),
+                                           (__ubuf__ float*)scalesDst.GetPhyAddr(),
+                                           (__ubuf__ float*)scalesDst.GetPhyAddr(), col);
+                } else {
+                    const uint32_t lr0 = r0 & 15U;
+                    const uint32_t lr1 = r1 & 15U;
+                    auto cp0 = (__ubuf__ int8_t*)codesDst[lr0 * activationWidth].GetPhyAddr();
+                    auto cp1 = (__ubuf__ int8_t*)codesDst[lr1 * activationWidth].GetPhyAddr();
+                    auto outSp0 = (__ubuf__ float*)scalesDst[lr0].GetPhyAddr();
+                    auto outSp1 = (__ubuf__ float*)scalesDst[lr1].GetPhyAddr();
+                    UpPairQuarterVF<true>(dp, spBase + 384, tp0, tp1, rp0, mp0,
+                                          cp0, cp1, outSp0, outSp1, 384);
+                }
+            } else {
+                auto tp0 = (__ubuf__ float*)tokensLocal[pt.row + r0].GetPhyAddr();
+                if (q == 0U) {
+                    UpSingleHalfVF<false>(dp, spBase, tp0, rp0, mp0,
+                                          (__ubuf__ int8_t*)codesDst.GetPhyAddr(),
+                                          (__ubuf__ float*)scalesDst.GetPhyAddr());
+                } else {
+                    const uint32_t lr0 = r0 & 15U;
+                    auto cp0 = (__ubuf__ int8_t*)codesDst[lr0 * activationWidth].GetPhyAddr();
+                    auto outSp0 = (__ubuf__ float*)scalesDst[lr0].GetPhyAddr();
+                    UpSingleHalfVF<true>(dp, spBase + 256, tp0, rp0, mp0, cp0, outSp0);
+                }
+            }
+            SetFlag<HardEvent::V_MTE1>(dSlot);
+            if (uIdx + 2U < plan.numUnits) {
+                upLoadUnit(plan.units[uIdx + 2U], pRelayRow, dSlot, relBase, dotUB);
+            }
+            ++plan.unitDone;
+            if (plan.unitDone == plan.numUnits) {
+                SetFlag<HardEvent::V_MTE2>(pSlot);
+            }
+            if (isChunkEnd) {
+                const uint32_t rEnd = isPair ? r1 : r0;
+                const uint32_t chunkBase = rEnd & ~15U;
+                const uint32_t chunkRows = (pt.valid - chunkBase < 16U) ? (pt.valid - chunkBase) : 16U;
+                SetFlag<HardEvent::V_MTE3>(pSlot);
+                WaitFlag<HardEvent::V_MTE3>(pSlot);
+                DataCopy(outputCodes[(pt.row + chunkBase) * activationWidth], codesDst, chunkRows * activationWidth);
+                DataCopyExtParams copy{1, static_cast<uint32_t>(chunkRows * sizeof(float)), 0, 0, 0};
+                DataCopyPad(outputScales[pt.row + chunkBase], scalesDst, copy);
+                SetFlag<HardEvent::MTE3_V>(pSlot);
+            }
+        }
 
     __aicore__ inline void downFetchActivationSlice(uint32_t row, uint32_t valid, uint32_t slot,
                                                     LocalTensor<int8_t>& lhsBase,
@@ -824,6 +1034,7 @@ class ExpertTile {
                                         LocalTensor<float>& scalesBase, LocalTensor<float>& tokensLocal,
                                         LocalTensor<half>& outBase) {
         constexpr uint32_t panels = 2;
+        constexpr uint32_t downRelayRows = 31;
         constexpr uint32_t height = 3;
         constexpr uint32_t scaleElems = G * N;
         constexpr uint32_t dotElems = G * height * W;
@@ -835,9 +1046,9 @@ class ExpertTile {
         auto dotDst = dotBase[cSlot * dotElems];
         auto outDst = outBase[cSlot * outElems];
         WaitFlag<HardEvent::V_MTE1>(cSlot);
-        DataCopy(dotDst, relBase[(((relSlot * panels + panel) * G * 16) + start) * W],
+        DataCopy(dotDst, relBase[(((relSlot * panels + panel) * G * downRelayRows) + start) * W],
                  DataCopyParams{static_cast<uint16_t>(G), static_cast<uint16_t>(rows * W / 8),
-                                static_cast<uint16_t>((16 - rows) * W / 8), 0});
+                                static_cast<uint16_t>((downRelayRows - rows) * W / 8), 0});
         SetFlag<HardEvent::MTE1_V>(cSlot);
         WaitFlag<HardEvent::MTE1_V>(cSlot);
         if (isFirst) WaitFlag<HardEvent::MTE2_V>(2 + shSlot);
@@ -857,9 +1068,11 @@ class ExpertTile {
             Reg::RegTensor<float> scale0, scale1, term, sum, token;
             Reg::RegTensor<int32_t> dot;
             Reg::RegTensor<half> out;
+            #pragma clang loop unroll(disable)
             for (uint16_t j = 0; j < W16; j += 64) {
                 Reg::DataCopy(scale0, sp + j);
                 Reg::DataCopy(scale1, sp + N16 + j);
+                #pragma clang loop unroll(disable)
                 for (uint16_t r = 0; r < rows16; ++r) {
                     Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(token, tp + r);
                     Reg::DataCopy(dot, dp + r * W16 + j);
@@ -885,7 +1098,7 @@ class ExpertTile {
 
     __aicore__ inline void runPipelinedUp(uint32_t maxRows) {
         static_assert(FusedActivation && compact && K == 2048 && N == W && W == 1024);
-        constexpr uint32_t upRelayRows = 30;
+        constexpr uint32_t upRelayRows = 31;
         constexpr uint32_t steps = K / 64; // 32
         constexpr uint32_t slotBytes = 64 * W / 2; // 32 KiB
         constexpr uint32_t actBytes = K * 16; // 32 KiB
@@ -894,12 +1107,12 @@ class ExpertTile {
         constexpr uint32_t dotElems = G * W;   // 8192 int32s = 32 KiB
 
         TPipe pipe;
-        // UB layout (122.2 KiB <= 128 KiB, supporting M up to 2048 for T64/T128/T256):
-        // scalesBase[2*scaleElems]: 64 KiB | dotUB: 32 KiB | roundedTmp: 1 KiB | invTmp: 32 B
+        // UB layout (125.625 KiB <= 128 KiB, supporting M up to 2048 for T64/T128/T256):
+        // scalesBase[2*scaleElems]: 64 KiB | dotUB: 32 KiB | roundedTmp(2 rows fp32): 4 KiB | invTmp(2 rows): 512 B
         // codesBase[2*codeSlotBytes]: 16.125 KiB | tokensLocal(2048 f32): 8 KiB | countsLocal: 1 KiB
-        // L1 layout: lhs(64 KiB) + relay(8*30*1024*4 = 960 KiB) = 1024 KiB exact.
-        pipe.InitBuffer(work, 124 * 1024);
-        pipe.InitBuffer(lhs, 2 * actBytes);
+        // L1 layout: lhs(32 KiB) + relay(8*31*1024*4 = 992 KiB) = 1024 KiB exact.
+        pipe.InitBuffer(work, 126 * 1024);
+        pipe.InitBuffer(lhs, actBytes);
         pipe.InitBuffer(relay, G * upRelayRows * W * sizeof(int32_t));
         pipe.InitBuffer(a, 2 * actBytes);
         pipe.InitBuffer(b, 2 * slotBytes);
@@ -907,9 +1120,9 @@ class ExpertTile {
 
         auto ubF = work.Get<float>();
         auto dotUB = ubF[2 * scaleElems].template ReinterpretCast<int32_t>(); // 64..96 KiB
-        auto roundedTmp = ubF[2 * scaleElems + dotElems].template ReinterpretCast<half>(); // 96..97 KiB
-        auto invTmp = ubF[2 * scaleElems + dotElems + activationWidth / 2]; // 97 KiB (8 floats = 32B)
-        auto codesBase = invTmp[8].template ReinterpretCast<int8_t>(); // 97.03..113.16 KiB
+        auto roundedTmp = ubF[2 * scaleElems + dotElems];                     // 96..100 KiB (1024 floats)
+        auto invTmp = roundedTmp[2 * activationWidth];                        // 100..100.5 KiB (128 floats)
+        auto codesBase = invTmp[128].template ReinterpretCast<int8_t>();      // 100.5..116.625 KiB
         auto tokensLocal = codesBase[2 * codeSlotBytes].template ReinterpretCast<float>(); // +8 KiB
         auto countsLocal = tokensLocal[2048].template ReinterpretCast<int32_t>();           // +1 KiB
 
@@ -948,28 +1161,33 @@ class ExpertTile {
         auto ccBase = c.Get<int32_t>();
 
         // Event allocation (never touching auto-sync #7 or TPipe's M_MTE1 0,1,2):
-        // lhs[0,1]: MTE1_MTE2 / MTE2_MTE1 (0,1)
+        // lhs[0]: MTE1_MTE2 / MTE2_MTE1 (0)
         // a[0,1]: M_MTE1 (4,5) / MTE1_M (0,1)
         // b[0,1]: M_MTE2 / MTE2_M (4,5)
         // c[0,1]: FIX_M / M_FIX (2,3)
-        // relay halves[0,1]: FIX_MTE1 / MTE1_FIX (0,1)
+        // relay halves[0,1]: FIX_MTE1 / MTE1_FIX (0,1), plus MTE1_FIX(2) for partial overlap barrier
         // dotUB: V_MTE1 / MTE1_V (0)
         // scalesUB[0,1]: V_MTE2 / MTE2_V (0,1)
         // tileCodesBuf[0,1]: MTE3_V / V_MTE3 (0,1)
-        SetFlag<HardEvent::MTE1_MTE2>(0); SetFlag<HardEvent::MTE1_MTE2>(1);
+        SetFlag<HardEvent::MTE1_MTE2>(0);
         SetFlag<HardEvent::M_MTE1>(4);    SetFlag<HardEvent::M_MTE1>(5);
         SetFlag<HardEvent::M_MTE2>(4);    SetFlag<HardEvent::M_MTE2>(5);
         SetFlag<HardEvent::FIX_M>(2);     SetFlag<HardEvent::FIX_M>(3);
         SetFlag<HardEvent::MTE1_FIX>(0);  SetFlag<HardEvent::MTE1_FIX>(1);
-        SetFlag<HardEvent::V_MTE1>(0);
+        SetFlag<HardEvent::V_MTE1>(0);    SetFlag<HardEvent::V_MTE1>(1);
         SetFlag<HardEvent::V_MTE2>(0);    SetFlag<HardEvent::V_MTE2>(1);
         SetFlag<HardEvent::MTE3_V>(0);    SetFlag<HardEvent::MTE3_V>(1);
 
         const Tile firstTile = unpackTile(list[0]);
-        bool actPrefetched = false;
+        // actState: 0=none, 1=curr(<=16) in ca[tSlot], 2=slice0 in lhsBase, 3=slice0 in ca[tSlot] & slice1 in lhsBase
+        uint32_t actState = 0;
         if (firstTile.valid <= 16U) {
             upFetchActivationSlice(firstTile.row, firstTile.valid, 0, lhsBase, caBase);
-            actPrefetched = true;
+            actState = 1;
+        } else {
+            upFetchActivationSlice(firstTile.row, 16U, 0, lhsBase, caBase);
+            upStartLhsCopy(firstTile.row + 16U, firstTile.valid - 16U, lhsBase);
+            actState = 3;
         }
         upLoadScales(firstTile.expert, 0, ubF);
         upLoadWeightStep(firstTile.expert, 0, 0, cbBase);
@@ -986,42 +1204,42 @@ class ExpertTile {
             const uint32_t nextSlot = (tIdx + 1) & 1;
             const uint32_t prevSlot = prevIdx & 1;
 
-            bool overlapPrev = false;
-            uint32_t currRelayRow = 0;
             const Tile prev = hasPrev ? unpackTile(list[prevIdx]) : Tile{};
+            // Place curr at the opposite end of the 31-row L1 relay from prev!
+            // If prev.valid + curr.valid > 31, ONLY the overlapping rows (drainCount = prev+curr-31)
+            // must finish MTE1 before step==3 Fixpipe — hidden behind curr's activation + steps 0..3 MTE2+Cube!
+            uint32_t currRelayRow = 0;
+            uint32_t drainCount = 0;
+            bool prevReverse = false;
             if (hasPrev) {
-                if (prev.valid + curr.valid <= upRelayRows) {
-                    overlapPrev = true;
-                    currRelayRow = (prevRelayRow == 0) ? (upRelayRows - curr.valid) : 0;
-                } else {
-                    // Combined rows > 30: drain prev before writing relayRow 0.
-                    WaitFlag<HardEvent::FIX_MTE1>(prevSlot);
-                    for (uint32_t r = 0; r < prev.valid; ++r) {
-                        upRunPostRow(prev, prevRelayRow, prevSlot, r,
-                                     relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
-                    }
-                    SetFlag<HardEvent::MTE1_FIX>(prevSlot);
-                    // Ensure prev's MTE1 reads from relay finish before curr's Fixpipe writes relayRow 0.
-                    SetFlag<HardEvent::MTE1_FIX>(2);
-                    WaitFlag<HardEvent::MTE1_FIX>(2);
-                    if (tIdx + 1 < numTiles) {
-                        upLoadScales(nextTile.expert, nextSlot, ubF);
-                    }
-                    currRelayRow = 0;
+                currRelayRow = (prevRelayRow == 0) ? (upRelayRows - curr.valid) : 0;
+                if (prev.valid + curr.valid > upRelayRows) {
+                    drainCount = prev.valid + curr.valid - upRelayRows;
+                    // When prev sits at bottom [0..prev.valid-1] and curr at top [31-curr..30],
+                    // processing prev in reverse frees the overlapping high rows FIRST!
+                    prevReverse = (prevRelayRow == 0);
                 }
             } else if (tIdx + 1 < numTiles) {
                 upLoadScales(nextTile.expert, nextSlot, ubF);
             }
 
             if (curr.valid <= 16U) {
-                if (!actPrefetched) {
+                if (actState == 2U) {
+                    upFinishLhsToCa(tSlot, lhsBase, caBase);
+                } else if (actState == 0U) {
                     upFetchActivationSlice(curr.row, curr.valid, tSlot, lhsBase, caBase);
                 }
-                if (tIdx + 1 < numTiles && nextTile.valid <= 16U) {
-                    upFetchActivationSlice(nextTile.row, nextTile.valid, nextSlot, lhsBase, caBase);
-                    actPrefetched = true;
+                if (tIdx + 1 < numTiles) {
+                    if (nextTile.valid <= 16U) {
+                        upFetchActivationSlice(nextTile.row, nextTile.valid, nextSlot, lhsBase, caBase);
+                        actState = 1U;
+                    } else {
+                        upFetchActivationSlice(nextTile.row, 16U, nextSlot, lhsBase, caBase);
+                        upStartLhsCopy(nextTile.row + 16U, nextTile.valid - 16U, lhsBase);
+                        actState = 3U;
+                    }
                 } else {
-                    actPrefetched = false;
+                    actState = 0U;
                 }
 
                 FixpipeParamsV220 fp{};
@@ -1030,9 +1248,16 @@ class ExpertTile {
 
                 WaitFlag<HardEvent::MTE1_M>(tSlot);
                 WaitFlag<HardEvent::MTE1_FIX>(tSlot);
-                if (overlapPrev) WaitFlag<HardEvent::FIX_MTE1>(prevSlot);
+                UpPostPlan postPlan{};
+                if (hasPrev) {
+                    WaitFlag<HardEvent::FIX_MTE1>(prevSlot);
+                    upBuildPostPlan(prev, prevReverse, drainCount, postPlan);
+                    if (postPlan.numUnits > 0U) upLoadUnit(postPlan.units[0], prevRelayRow, 0U, relBase, dotUB);
+                    if (postPlan.numUnits > 1U) upLoadUnit(postPlan.units[1], prevRelayRow, 1U, relBase, dotUB);
+                } else {
+                    postPlan.finished = true;
+                }
 
-                uint32_t prevRowDone = 0;
                 for (uint32_t step = 0; step < steps; ++step) {
                     const uint32_t bSlot = globalStep & 1;
                     const uint32_t nextBSlot = (globalStep + 1) & 1;
@@ -1056,6 +1281,22 @@ class ExpertTile {
                     SetFlag<HardEvent::M_MTE2>(4 + bSlot);
                     if (step == steps - 1) SetFlag<HardEvent::M_MTE1>(4 + tSlot);
 
+                    // Before the very first Fixpipe (step == 3), finish any remaining overlapping units
+                    // of prev so relay rows [currRelayRow .. currRelayRow + curr.valid - 1] are free!
+                    if (step == 3 && postPlan.drainUnits > 0U) {
+                        while (postPlan.unitDone < postPlan.drainUnits) {
+                            upExecOneUnit(postPlan, prev, prevRelayRow, prevSlot,
+                                          relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
+                        }
+                        if (!postPlan.finished && postPlan.unitDone == postPlan.numUnits) {
+                            postPlan.finished = true;
+                            SetFlag<HardEvent::MTE1_FIX>(prevSlot);
+                            if (tIdx + 1 < numTiles) upLoadScales(nextTile.expert, nextSlot, ubF);
+                        }
+                        SetFlag<HardEvent::MTE1_FIX>(2);
+                        WaitFlag<HardEvent::MTE1_FIX>(2);
+                    }
+
                     if (last) {
                         SetFlag<HardEvent::M_FIX>(2 + bank);
                         WaitFlag<HardEvent::M_FIX>(2 + bank);
@@ -1064,26 +1305,56 @@ class ExpertTile {
                         SetFlag<HardEvent::FIX_M>(2 + bank);
                     }
 
-                    if (overlapPrev && prevRowDone < prev.valid) {
-                        upRunPostRow(prev, prevRelayRow, prevSlot, prevRowDone,
-                                     relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
-                        ++prevRowDone;
-                        if (prevRowDone == prev.valid) {
-                            SetFlag<HardEvent::MTE1_FIX>(prevSlot);
-                            if (tIdx + 1 < numTiles) {
-                                upLoadScales(nextTile.expert, nextSlot, ubF);
+                    if (hasPrev && postPlan.unitDone < postPlan.numUnits) {
+                        // Spread overlap drain evenly across steps 0..2; pace remaining quarters smoothly across 32 steps!
+                        const uint32_t target = (step < 3 && postPlan.drainUnits > 0U)
+                            ? ((postPlan.drainUnits * (step + 1U) + 2U) / 3U)
+                            : (((step + 1U) * postPlan.numUnits + steps - 1U) / steps);
+                        while (postPlan.unitDone < target && postPlan.unitDone < postPlan.numUnits) {
+                            upExecOneUnit(postPlan, prev, prevRelayRow, prevSlot,
+                                          relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
+                            if (!postPlan.finished && postPlan.unitDone == postPlan.numUnits) {
+                                postPlan.finished = true;
+                                SetFlag<HardEvent::MTE1_FIX>(prevSlot);
+                                if (tIdx + 1 < numTiles) {
+                                    upLoadScales(nextTile.expert, nextSlot, ubF);
+                                }
                             }
                         }
                     }
                     ++globalStep;
                 }
+                while (hasPrev && postPlan.unitDone < postPlan.numUnits) {
+                    upExecOneUnit(postPlan, prev, prevRelayRow, prevSlot,
+                                  relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
+                    if (!postPlan.finished && postPlan.unitDone == postPlan.numUnits) {
+                        postPlan.finished = true;
+                        SetFlag<HardEvent::MTE1_FIX>(prevSlot);
+                        if (tIdx + 1 < numTiles) upLoadScales(nextTile.expert, nextSlot, ubF);
+                    }
+                }
             } else {
-                // Multi-tile L0B weight reuse (17..30 rows): load each 32 KiB weight slice ONCE
-                // and compute both 16-row (ca[0]->cc[0]) and tail-row (ca[1]->cc[1]) sub-tiles.
+                // Multi-tile L0B weight reuse (17..31 rows): load each 32 KiB weight slice ONCE
+                // and compute both 16-row (ca[s0Slot]->cc[0]) and tail-row (ca[s1Slot]->cc[1]) sub-tiles.
                 const uint32_t m1 = curr.valid - 16U;
-                upFetchActivationSlice(curr.row, 16U, 0, lhsBase, caBase);
-                upFetchActivationSlice(curr.row + 16U, m1, 1, lhsBase, caBase);
-                actPrefetched = false;
+                const uint32_t s0Slot = tSlot;
+                const uint32_t s1Slot = tSlot ^ 1U;
+                if (actState == 3U) {
+                    upFinishLhsToCa(s1Slot, lhsBase, caBase);
+                } else if (actState == 2U) {
+                    upFinishLhsToCa(s0Slot, lhsBase, caBase);
+                    upFetchActivationSlice(curr.row + 16U, m1, s1Slot, lhsBase, caBase);
+                } else {
+                    upFetchActivationSlice(curr.row, 16U, s0Slot, lhsBase, caBase);
+                    upFetchActivationSlice(curr.row + 16U, m1, s1Slot, lhsBase, caBase);
+                }
+                if (tIdx + 1 < numTiles) {
+                    const uint32_t nRows0 = (nextTile.valid <= 16U) ? nextTile.valid : 16U;
+                    upStartLhsCopy(nextTile.row, nRows0, lhsBase);
+                    actState = 2U;
+                } else {
+                    actState = 0U;
+                }
 
                 FixpipeParamsV220 fp0{};
                 fp0.mSize = 16U; fp0.nSize = W; fp0.srcStride = 16; fp0.dstStride = W;
@@ -1092,12 +1363,19 @@ class ExpertTile {
                 fp1.mSize = m1; fp1.nSize = W; fp1.srcStride = 16; fp1.dstStride = W;
                 fp1.quantPre = QuantMode_t::NoQuant;
 
-                WaitFlag<HardEvent::MTE1_M>(0);
-                WaitFlag<HardEvent::MTE1_M>(1);
+                WaitFlag<HardEvent::MTE1_M>(s0Slot);
+                WaitFlag<HardEvent::MTE1_M>(s1Slot);
                 WaitFlag<HardEvent::MTE1_FIX>(tSlot);
-                if (overlapPrev) WaitFlag<HardEvent::FIX_MTE1>(prevSlot);
+                UpPostPlan postPlan{};
+                if (hasPrev) {
+                    WaitFlag<HardEvent::FIX_MTE1>(prevSlot);
+                    upBuildPostPlan(prev, prevReverse, drainCount, postPlan);
+                    if (postPlan.numUnits > 0U) upLoadUnit(postPlan.units[0], prevRelayRow, 0U, relBase, dotUB);
+                    if (postPlan.numUnits > 1U) upLoadUnit(postPlan.units[1], prevRelayRow, 1U, relBase, dotUB);
+                } else {
+                    postPlan.finished = true;
+                }
 
-                uint32_t prevRowDone = 0;
                 for (uint32_t step = 0; step < steps; ++step) {
                     const uint32_t bSlot = globalStep & 1;
                     const uint32_t nextBSlot = (globalStep + 1) & 1;
@@ -1114,20 +1392,34 @@ class ExpertTile {
                     if (first) WaitFlag<HardEvent::FIX_M>(2);
                     WaitFlag<HardEvent::MTE2_M>(4 + bSlot);
                     mad_s8s4((__cc__ int32_t*)ccBase[0].GetPhyAddr(),
-                             (__ca__ int8_t*)caBase[0 * actBytes + step * 64 * 16].GetPhyAddr(),
+                             (__ca__ int8_t*)caBase[s0Slot * actBytes + step * 64 * 16].GetPhyAddr(),
                              (__cb__ void*)cbBase[bSlot * slotBytes].GetPhyAddr(),
                              0, 16, 64, W, 0, false, false, first);
                     if (last) SetFlag<HardEvent::M_FIX>(2);
 
                     if (first) WaitFlag<HardEvent::FIX_M>(3);
                     mad_s8s4((__cc__ int32_t*)ccBase[16 * W].GetPhyAddr(),
-                             (__ca__ int8_t*)caBase[1 * actBytes + step * 64 * 16].GetPhyAddr(),
+                             (__ca__ int8_t*)caBase[s1Slot * actBytes + step * 64 * 16].GetPhyAddr(),
                              (__cb__ void*)cbBase[bSlot * slotBytes].GetPhyAddr(),
                              0, 16, 64, W, 0, false, false, first);
                     SetFlag<HardEvent::M_MTE2>(4 + bSlot);
                     if (step == steps - 1) {
                         SetFlag<HardEvent::M_MTE1>(4);
                         SetFlag<HardEvent::M_MTE1>(5);
+                    }
+
+                    if (step == 3 && postPlan.drainUnits > 0U) {
+                        while (postPlan.unitDone < postPlan.drainUnits) {
+                            upExecOneUnit(postPlan, prev, prevRelayRow, prevSlot,
+                                          relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
+                        }
+                        if (!postPlan.finished && postPlan.unitDone == postPlan.numUnits) {
+                            postPlan.finished = true;
+                            SetFlag<HardEvent::MTE1_FIX>(prevSlot);
+                            if (tIdx + 1 < numTiles) upLoadScales(nextTile.expert, nextSlot, ubF);
+                        }
+                        SetFlag<HardEvent::MTE1_FIX>(2);
+                        WaitFlag<HardEvent::MTE1_FIX>(2);
                     }
 
                     if (last) {
@@ -1142,18 +1434,32 @@ class ExpertTile {
                         SetFlag<HardEvent::FIX_M>(3);
                     }
 
-                    if (overlapPrev && prevRowDone < prev.valid) {
-                        upRunPostRow(prev, prevRelayRow, prevSlot, prevRowDone,
-                                     relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
-                        ++prevRowDone;
-                        if (prevRowDone == prev.valid) {
-                            SetFlag<HardEvent::MTE1_FIX>(prevSlot);
-                            if (tIdx + 1 < numTiles) {
-                                upLoadScales(nextTile.expert, nextSlot, ubF);
+                    if (hasPrev && postPlan.unitDone < postPlan.numUnits) {
+                        const uint32_t target = (step < 3 && postPlan.drainUnits > 0U)
+                            ? ((postPlan.drainUnits * (step + 1U) + 2U) / 3U)
+                            : (((step + 1U) * postPlan.numUnits + steps - 1U) / steps);
+                        while (postPlan.unitDone < target && postPlan.unitDone < postPlan.numUnits) {
+                            upExecOneUnit(postPlan, prev, prevRelayRow, prevSlot,
+                                          relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
+                            if (!postPlan.finished && postPlan.unitDone == postPlan.numUnits) {
+                                postPlan.finished = true;
+                                SetFlag<HardEvent::MTE1_FIX>(prevSlot);
+                                if (tIdx + 1 < numTiles) {
+                                    upLoadScales(nextTile.expert, nextSlot, ubF);
+                                }
                             }
                         }
                     }
                     ++globalStep;
+                }
+                while (hasPrev && postPlan.unitDone < postPlan.numUnits) {
+                    upExecOneUnit(postPlan, prev, prevRelayRow, prevSlot,
+                                  relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
+                    if (!postPlan.finished && postPlan.unitDone == postPlan.numUnits) {
+                        postPlan.finished = true;
+                        SetFlag<HardEvent::MTE1_FIX>(prevSlot);
+                        if (tIdx + 1 < numTiles) upLoadScales(nextTile.expert, nextSlot, ubF);
+                    }
                 }
             }
             SetFlag<HardEvent::FIX_MTE1>(tSlot);
@@ -1166,19 +1472,23 @@ class ExpertTile {
             const Tile lastTile = unpackTile(list[prevIdx]);
             const uint32_t lastSlot = prevIdx & 1;
             WaitFlag<HardEvent::FIX_MTE1>(lastSlot);
-            for (uint32_t r = 0; r < lastTile.valid; ++r) {
-                upRunPostRow(lastTile, prevRelayRow, lastSlot, r,
-                             relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
+            UpPostPlan lastPlan{};
+            upBuildPostPlan(lastTile, false, 0U, lastPlan);
+            if (lastPlan.numUnits > 0U) upLoadUnit(lastPlan.units[0], prevRelayRow, 0U, relBase, dotUB);
+            if (lastPlan.numUnits > 1U) upLoadUnit(lastPlan.units[1], prevRelayRow, 1U, relBase, dotUB);
+            while (lastPlan.unitDone < lastPlan.numUnits) {
+                upExecOneUnit(lastPlan, lastTile, prevRelayRow, lastSlot,
+                              relBase, dotUB, ubF, tokensLocal, roundedTmp, invTmp, codesBase);
             }
             SetFlag<HardEvent::MTE1_FIX>(lastSlot);
         }
 
-        WaitFlag<HardEvent::MTE1_MTE2>(0); WaitFlag<HardEvent::MTE1_MTE2>(1);
+        WaitFlag<HardEvent::MTE1_MTE2>(0);
         WaitFlag<HardEvent::M_MTE1>(4);    WaitFlag<HardEvent::M_MTE1>(5);
         WaitFlag<HardEvent::M_MTE2>(4);    WaitFlag<HardEvent::M_MTE2>(5);
         WaitFlag<HardEvent::FIX_M>(2);     WaitFlag<HardEvent::FIX_M>(3);
         WaitFlag<HardEvent::MTE1_FIX>(0);  WaitFlag<HardEvent::MTE1_FIX>(1);
-        WaitFlag<HardEvent::V_MTE1>(0);
+        WaitFlag<HardEvent::V_MTE1>(0);    WaitFlag<HardEvent::V_MTE1>(1);
         WaitFlag<HardEvent::V_MTE2>(0);    WaitFlag<HardEvent::V_MTE2>(1);
         WaitFlag<HardEvent::MTE3_V>(0);    WaitFlag<HardEvent::MTE3_V>(1);
         PipeBarrier<PIPE_ALL>();
@@ -1187,6 +1497,7 @@ class ExpertTile {
     __aicore__ inline void runPipelinedDown(uint32_t maxRows) {
         static_assert(!FusedActivation && compact && K == 512 && N == 2048 && W == 1024);
         constexpr uint32_t panels = 2;
+        constexpr uint32_t downRelayRows = 31;
         constexpr uint32_t fragments = (K / 64) * panels; // 16
         constexpr uint32_t fragmentBytes = 64 * W / 2;    // 32 KiB
         constexpr uint32_t actBytes = K * 16;             // 8 KiB
@@ -1197,9 +1508,11 @@ class ExpertTile {
 
         TPipe pipe;
         // UB: 3*16 KiB scales + 2*24 KiB dot + 2*6 KiB out + 8 KiB tokens(2048) + 1 KiB counts = 117 KiB <= 128 KiB.
+        // L1: lhs(16 KiB) + relay(2 * 2 * 2 * 31 * 1024 * 4 = 992 KiB) = 1008 KiB <= 1024 KiB!
+        // Full 2x31 ping-pong L1 relay eliminates ALL pre-drain and post-drain stalls on multi-tile experts!
         pipe.InitBuffer(work, 118 * 1024);
         pipe.InitBuffer(lhs, 2 * actBytes);
-        pipe.InitBuffer(relay, 2 * panels * G * 16 * W * sizeof(int32_t)); // 512 KiB L1
+        pipe.InitBuffer(relay, 2 * panels * G * downRelayRows * W * sizeof(int32_t));
         pipe.InitBuffer(a, 2 * actBytes);
         pipe.InitBuffer(b, 2 * fragmentBytes);
         pipe.InitBuffer(c, 2 * 16 * W * sizeof(int32_t));
@@ -1229,7 +1542,7 @@ class ExpertTile {
                 uint32_t offset = 0;
                 while (offset < total && numTiles < 400) {
                     const uint32_t rem = total - offset;
-                    const uint32_t batch = rem < 32U ? rem : 32U;
+                    const uint32_t batch = rem < downRelayRows ? rem : downRelayRows;
                     list[numTiles++] = packTile(expert, baseRow + offset, batch);
                     offset += batch;
                 }
@@ -1244,15 +1557,6 @@ class ExpertTile {
         auto cbBase = b.Get<uint8_t>();
         auto ccBase = c.Get<int32_t>();
 
-        // Event allocation (never touching auto-sync #7 or TPipe's M_MTE1 0,1,2):
-        // lhs[0,1]: MTE1_MTE2 / MTE2_MTE1 (0,1)
-        // a[0,1]: M_MTE1 (4,5) / MTE1_M (0,1)
-        // b[0,1]: M_MTE2 / MTE2_M (4,5)
-        // c[0,1]: FIX_M / M_FIX (2,3)
-        // relay[0,1]: FIX_MTE1 / MTE1_FIX (0,1)
-        // scalesUB[0,1,2]: V_MTE2 / MTE2_V (2,3,4)
-        // dotUB[0,1]: V_MTE1 / MTE1_V (0,1)
-        // outUB[0,1]: MTE3_V / V_MTE3 (0,1)
         SetFlag<HardEvent::MTE1_MTE2>(0); SetFlag<HardEvent::MTE1_MTE2>(1);
         SetFlag<HardEvent::M_MTE1>(4);    SetFlag<HardEvent::M_MTE1>(5);
         SetFlag<HardEvent::M_MTE2>(4);    SetFlag<HardEvent::M_MTE2>(5);
@@ -1279,15 +1583,13 @@ class ExpertTile {
             const Tile curr = unpackTile(list[tIdx]);
             const Tile nextTile = (tIdx + 1 < numTiles) ? unpackTile(list[tIdx + 1]) : Tile{};
             const uint32_t tSlot = tIdx & 1;
-            const uint32_t currShSlot = tIdx % 3;
             const uint32_t prevSlot = prevIdx & 1;
             const uint32_t prevShSlot = prevIdx % 3;
             const Tile prev = hasPrev ? unpackTile(list[prevIdx]) : Tile{};
+            const uint32_t chunksPerPanel = hasPrev ? ((prev.valid + height - 1) / height) : 0;
+            const uint32_t totalChunks = chunksPerPanel * panels;
 
             if (curr.valid <= 16U) {
-                const uint32_t chunksPerPanel = hasPrev ? ((prev.valid + height - 1) / height) : 0;
-                const uint32_t totalChunks = chunksPerPanel * panels;
-
                 if (!actPrefetched) {
                     downFetchActivationSlice(curr.row, curr.valid, tSlot, lhsBase, caBase);
                 }
@@ -1340,12 +1642,13 @@ class ExpertTile {
                         SetFlag<HardEvent::M_FIX>(2 + panel);
                         WaitFlag<HardEvent::M_FIX>(2 + panel);
                         Fixpipe<int32_t, int32_t, CFG_ROW_MAJOR>(
-                            relBase[((tSlot * panels + panel) * G + group) * 16 * W],
+                            relBase[((tSlot * panels + panel) * G + group) * downRelayRows * W],
                             ccBase[panel * 16 * W], fix);
                         SetFlag<HardEvent::FIX_M>(2 + panel);
                     }
 
-                    if (hasPrev && chunkDone < totalChunks) {
+                    // Up to 2 chunks per frag (32 >= max 22 chunks for 31-row prev).
+                    for (uint32_t rep = 0; rep < 2U && hasPrev && chunkDone < totalChunks; ++rep) {
                         const uint32_t p = chunkDone / chunksPerPanel;
                         const uint32_t s = (chunkDone % chunksPerPanel) * height;
                         downRunChunk(prev, prevSlot, prevShSlot, p, s, chunkDone,
@@ -1356,37 +1659,25 @@ class ExpertTile {
                     }
                     ++globalFrag;
                 }
-                SetFlag<HardEvent::FIX_MTE1>(tSlot);
-                hasPrev = true;
-                prevIdx = tIdx;
-            } else {
-                // Multi-tile L0B weight reuse (17..32 rows): panel-first execution loads each 32 KiB
-                // weight fragment ONCE for both 16-row (ca[0]->cc[0]) and tail-row (ca[1]->cc[1]) sub-tiles,
-                // overlapping Panel 0 Vector reduction with Panel 1 Cube.
-                if (hasPrev) {
-                    const uint32_t chunksPerPanel = (prev.valid + height - 1) / height;
-                    const uint32_t totalChunks = chunksPerPanel * panels;
-                    WaitFlag<HardEvent::FIX_MTE1>(prevSlot);
-                    for (uint32_t cIdx = 0; cIdx < totalChunks; ++cIdx) {
-                        const uint32_t p = cIdx / chunksPerPanel;
-                        const uint32_t s = (cIdx % chunksPerPanel) * height;
-                        downRunChunk(prev, prevSlot, prevShSlot, p, s, cIdx,
-                                     cIdx == 0, cIdx + 1 == totalChunks,
-                                     relBase, dotBase, ubF, tokensLocal, outBase);
-                    }
-                    SetFlag<HardEvent::MTE1_FIX>(prevSlot);
-                    hasPrev = false;
+                while (hasPrev && chunkDone < totalChunks) {
+                    const uint32_t p = chunkDone / chunksPerPanel;
+                    const uint32_t s = (chunkDone % chunksPerPanel) * height;
+                    downRunChunk(prev, prevSlot, prevShSlot, p, s, chunkDone,
+                                 chunkDone == 0, chunkDone + 1 == totalChunks,
+                                 relBase, dotBase, ubF, tokensLocal, outBase);
+                    ++chunkDone;
+                    if (chunkDone == totalChunks) SetFlag<HardEvent::MTE1_FIX>(prevSlot);
                 }
-
+            } else {
+                // Multi-tile L0B weight reuse (17..31 rows) with FULL 2x31 ping-pong overlap:
+                // ZERO pre-drain of prev and ZERO post-drain of curr!
                 const uint32_t m1 = curr.valid - 16U;
-                const Tile sub0{curr.expert, curr.row, 16U};
-                const Tile sub1{curr.expert, curr.row + 16U, m1};
-                const uint32_t c0 = (16U + height - 1) / height; // 6
-                const uint32_t c1 = (m1 + height - 1) / height;  // 1..6
-                const uint32_t panelChunks = c0 + c1;
-
                 downFetchActivationSlice(curr.row, 16U, 0, lhsBase, caBase);
                 downFetchActivationSlice(curr.row + 16U, m1, 1, lhsBase, caBase);
+                actPrefetched = false;
+                if (tIdx + 1 < numTiles) {
+                    downFetchScales(nextTile.expert, (tIdx + 1) % 3, ubF);
+                }
 
                 FixpipeParamsV220 fix0{};
                 fix0.mSize = 16U; fix0.nSize = W; fix0.srcStride = 16; fix0.dstStride = W;
@@ -1397,58 +1688,19 @@ class ExpertTile {
 
                 WaitFlag<HardEvent::MTE1_M>(0);
                 WaitFlag<HardEvent::MTE1_M>(1);
-                WaitFlag<HardEvent::MTE1_FIX>(0);
-                WaitFlag<HardEvent::MTE1_FIX>(1);
+                WaitFlag<HardEvent::MTE1_FIX>(tSlot);
+                if (hasPrev) WaitFlag<HardEvent::FIX_MTE1>(prevSlot);
 
-                // Panel 0 Cube (kStep = 0..7, even fragments 0,2,4,6,8,10,12,14).
-                for (uint32_t kStep = 0; kStep < 8U; ++kStep) {
+                uint32_t chunkDone = 0;
+                for (uint32_t frag = 0; frag < fragments; ++frag) {
                     const uint32_t bSlot = globalFrag & 1;
                     const uint32_t nextBSlot = (globalFrag + 1) & 1;
-                    const uint32_t nextFrag = (kStep + 1 < 8U) ? ((kStep + 1) * panels) : 1U;
-                    downLoadFrag(curr.expert, nextFrag, nextBSlot, cbBase);
-
-                    const uint32_t group = kStep >> 2;
-                    const bool first = (kStep & 3U) == 0;
-                    const bool last = (kStep & 3U) == 3U;
-
-                    if (first) WaitFlag<HardEvent::FIX_M>(2);
-                    WaitFlag<HardEvent::MTE2_M>(4 + bSlot);
-                    mad_s8s4((__cc__ int32_t*)ccBase[0].GetPhyAddr(),
-                             (__ca__ int8_t*)caBase[0 * actBytes + kStep * 64 * 16].GetPhyAddr(),
-                             (__cb__ void*)cbBase[bSlot * fragmentBytes].GetPhyAddr(),
-                             0, 16, 64, W, 0, false, false, first);
-                    if (last) SetFlag<HardEvent::M_FIX>(2);
-
-                    if (first) WaitFlag<HardEvent::FIX_M>(3);
-                    mad_s8s4((__cc__ int32_t*)ccBase[16 * W].GetPhyAddr(),
-                             (__ca__ int8_t*)caBase[1 * actBytes + kStep * 64 * 16].GetPhyAddr(),
-                             (__cb__ void*)cbBase[bSlot * fragmentBytes].GetPhyAddr(),
-                             0, 16, 64, W, 0, false, false, first);
-                    SetFlag<HardEvent::M_MTE2>(4 + bSlot);
-
-                    if (last) {
-                        WaitFlag<HardEvent::M_FIX>(2);
-                        Fixpipe<int32_t, int32_t, CFG_ROW_MAJOR>(
-                            relBase[((0 * panels + 0) * G + group) * 16 * W], ccBase[0], fix0);
-                        SetFlag<HardEvent::FIX_M>(2);
-                        SetFlag<HardEvent::M_FIX>(3);
-                        WaitFlag<HardEvent::M_FIX>(3);
-                        Fixpipe<int32_t, int32_t, CFG_ROW_MAJOR>(
-                            relBase[((1 * panels + 0) * G + group) * 16 * W], ccBase[16 * W], fix1);
-                        SetFlag<HardEvent::FIX_M>(3);
-                    }
-                    ++globalFrag;
-                }
-                SetFlag<HardEvent::FIX_MTE1>(0);
-                WaitFlag<HardEvent::FIX_MTE1>(0);
-
-                // Panel 1 Cube (kStep = 0..7, odd fragments 1,3,5,7,9,11,13,15) overlapped with Panel 0 Vector.
-                uint32_t p0Done = 0;
-                for (uint32_t kStep = 0; kStep < 8U; ++kStep) {
-                    const uint32_t bSlot = globalFrag & 1;
-                    const uint32_t nextBSlot = (globalFrag + 1) & 1;
-                    if (kStep + 1 < 8U) {
-                        downLoadFrag(curr.expert, (kStep + 1) * panels + 1U, nextBSlot, cbBase);
+                    const uint32_t panel = (frag < 8U) ? 0U : 1U;
+                    const uint32_t kStep = frag & 7U;
+                    if (frag + 1 < fragments) {
+                        const uint32_t nPanel = ((frag + 1) < 8U) ? 0U : 1U;
+                        const uint32_t nKStep = (frag + 1) & 7U;
+                        downLoadFrag(curr.expert, nKStep * panels + nPanel, nextBSlot, cbBase);
                     } else if (tIdx + 1 < numTiles) {
                         downLoadFrag(nextTile.expert, 0, nextBSlot, cbBase);
                     }
@@ -1471,7 +1723,7 @@ class ExpertTile {
                              (__cb__ void*)cbBase[bSlot * fragmentBytes].GetPhyAddr(),
                              0, 16, 64, W, 0, false, false, first);
                     SetFlag<HardEvent::M_MTE2>(4 + bSlot);
-                    if (kStep == 7U) {
+                    if (frag == fragments - 1) {
                         SetFlag<HardEvent::M_MTE1>(4);
                         SetFlag<HardEvent::M_MTE1>(5);
                     }
@@ -1479,53 +1731,43 @@ class ExpertTile {
                     if (last) {
                         WaitFlag<HardEvent::M_FIX>(2);
                         Fixpipe<int32_t, int32_t, CFG_ROW_MAJOR>(
-                            relBase[((0 * panels + 1) * G + group) * 16 * W], ccBase[0], fix0);
+                            relBase[(((tSlot * panels + panel) * G + group) * downRelayRows) * W],
+                            ccBase[0], fix0);
                         SetFlag<HardEvent::FIX_M>(2);
                         SetFlag<HardEvent::M_FIX>(3);
                         WaitFlag<HardEvent::M_FIX>(3);
                         Fixpipe<int32_t, int32_t, CFG_ROW_MAJOR>(
-                            relBase[((1 * panels + 1) * G + group) * 16 * W], ccBase[16 * W], fix1);
+                            relBase[(((tSlot * panels + panel) * G + group) * downRelayRows + 16U) * W],
+                            ccBase[16 * W], fix1);
                         SetFlag<HardEvent::FIX_M>(3);
                     }
 
-                    // Run up to 2 Panel 0 Vector chunks per kStep (16 slots >= max 12 chunks).
-                    for (uint32_t rep = 0; rep < 2U && p0Done < panelChunks; ++rep, ++p0Done) {
-                        const bool isSub0 = p0Done < c0;
-                        const uint32_t s = (isSub0 ? p0Done : (p0Done - c0)) * height;
-                        downRunChunk(isSub0 ? sub0 : sub1, isSub0 ? 0U : 1U, currShSlot, 0U, s, p0Done,
-                                     p0Done == 0, false, relBase, dotBase, ubF, tokensLocal, outBase);
+                    for (uint32_t rep = 0; rep < 2U && hasPrev && chunkDone < totalChunks; ++rep) {
+                        const uint32_t p = chunkDone / chunksPerPanel;
+                        const uint32_t s = (chunkDone % chunksPerPanel) * height;
+                        downRunChunk(prev, prevSlot, prevShSlot, p, s, chunkDone,
+                                     chunkDone == 0, chunkDone + 1 == totalChunks,
+                                     relBase, dotBase, ubF, tokensLocal, outBase);
+                        ++chunkDone;
+                        if (chunkDone == totalChunks) SetFlag<HardEvent::MTE1_FIX>(prevSlot);
                     }
                     ++globalFrag;
                 }
-                SetFlag<HardEvent::FIX_MTE1>(1);
-                WaitFlag<HardEvent::FIX_MTE1>(1);
-
-                // Prefetch nextTile activation & scales while Panel 1 Vector drains.
-                if (tIdx + 1 < numTiles) {
-                    if (nextTile.valid <= 16U) {
-                        downFetchActivationSlice(nextTile.row, nextTile.valid, (tIdx + 1) & 1, lhsBase, caBase);
-                        actPrefetched = true;
-                    } else {
-                        actPrefetched = false;
-                    }
-                    downFetchScales(nextTile.expert, (tIdx + 1) % 3, ubF);
-                } else {
-                    actPrefetched = false;
-                }
-
-                for (uint32_t p1Idx = 0; p1Idx < panelChunks; ++p1Idx) {
-                    const bool isSub0 = p1Idx < c0;
-                    const uint32_t s = (isSub0 ? p1Idx : (p1Idx - c0)) * height;
-                    downRunChunk(isSub0 ? sub0 : sub1, isSub0 ? 0U : 1U, currShSlot, 1U, s,
-                                 panelChunks + p1Idx, false, p1Idx + 1 == panelChunks,
+                while (hasPrev && chunkDone < totalChunks) {
+                    const uint32_t p = chunkDone / chunksPerPanel;
+                    const uint32_t s = (chunkDone % chunksPerPanel) * height;
+                    downRunChunk(prev, prevSlot, prevShSlot, p, s, chunkDone,
+                                 chunkDone == 0, chunkDone + 1 == totalChunks,
                                  relBase, dotBase, ubF, tokensLocal, outBase);
+                    ++chunkDone;
+                    if (chunkDone == totalChunks) SetFlag<HardEvent::MTE1_FIX>(prevSlot);
                 }
-                SetFlag<HardEvent::MTE1_FIX>(0);
-                SetFlag<HardEvent::MTE1_FIX>(1);
-                hasPrev = false;
             }
+            SetFlag<HardEvent::FIX_MTE1>(tSlot);
+            hasPrev = true;
+            prevIdx = tIdx;
         }
-        // Drain final tile if it was single-tile (multi-tile drains itself).
+        // Drain final tile.
         if (hasPrev) {
             const Tile lastTile = unpackTile(list[prevIdx]);
             const uint32_t lastSlot = prevIdx & 1;

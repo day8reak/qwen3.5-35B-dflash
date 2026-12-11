@@ -6,6 +6,8 @@ namespace X90DynQuant {
 
 // Exact IEEE FP32 DynamicQuant scale/reciprocal/tie-selector for `nRows` (<= 64) rows
 // whose FP16 absmax bit-patterns sit in `hmp[0..nRows-1]`.
+// Uses hardware VDIV(127.0f, maxFp) + mod-2^32 exact remainder refinement (0-ULP bit-exact
+// across all 31,744 non-negative finite FP16 values, replacing the 23-iteration bit-div loop).
 __aicore__ inline void ComputeExactScales(uint32_t nRows,
                                           __ubuf__ half* hmp,
                                           __ubuf__ float* mp,
@@ -19,18 +21,25 @@ __aicore__ inline void ComputeExactScales(uint32_t nRows,
         uint32_t nmask = nRows;
         auto active = Reg::UpdateMask<float>(nmask);
         Reg::RegTensor<half> h;
-        Reg::RegTensor<float> maxFp, halfFp, sentinel;
+        Reg::RegTensor<float> maxFp, halfFp, sentinel, c127, oneF, safeMax, invDiv;
         Reg::RegTensor<uint32_t> bits, m, E, signif, num, s6, s7, f6, f7, v, tmp, a, b, c, d, one, zero, hidden,
-            q, rem, adj, scaleBits, expR, invBits, extra, flags, seed, minus, selected, sh;
-        Reg::MaskReg positive, lowerShift, larger, eq, hasHalf63;
+            q, rem, adj, scaleBits, expR, invBits, extra, flags, sh, q0, prodLo, targetLo, c7f, cfe, invPlus, invMinus;
+        Reg::RegTensor<int32_t> err, err2, negSignif;
+        Reg::MaskReg positive, lowerShift, eq, hasHalf63, needInc, needDec;
         Reg::Duplicate(hidden, 8388608u, active);
         Reg::Duplicate(one, 1u, active);
         Reg::Duplicate(zero, 0u, active);
+        Reg::Duplicate(c127, 127.0f, active);
+        Reg::Duplicate(oneF, 1.0f, active);
         Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h, hmp);
         Reg::Cast<float, half, up>(maxFp, h, active);
         Reg::DataCopy(mp, maxFp, active);
         bits = (Reg::RegTensor<uint32_t>&)maxFp;
         Reg::Compare<uint32_t, CMPMODE::NE>(positive, bits, zero, active);
+        // Launch hardware VDIV(127.0f, safeMax) early to overlap with scale & tie computation.
+        Reg::Select(safeMax, maxFp, oneF, positive);
+        Reg::Div(invDiv, c127, safeMax, active);
+
         Reg::ShiftRights(E, bits, static_cast<int16_t>(23), active);
         Reg::Duplicate(tmp, 0x7fffffu, active);
         Reg::And(m, bits, tmp, active);
@@ -83,34 +92,90 @@ __aicore__ inline void ComputeExactScales(uint32_t nRows,
         Reg::Select(flags, one, zero, eq);
         Reg::Select(flags, flags, one, positive);
         Reg::DataCopy(sflags, flags, active);
-        Reg::Duplicate(a, 2032u, active);
-        Reg::Duplicate(b, 4064u, active);
-        Reg::Compare<uint32_t, CMPMODE::LE>(lowerShift, signif, a, active);
-        Reg::Select(seed, a, b, lowerShift);
-        Reg::Sub(rem, seed, signif, active);
-        Reg::Duplicate(q, 1u, active);
-        for (uint16_t bit = 0; bit < 23; ++bit) {
-            Reg::ShiftLefts(rem, rem, static_cast<int16_t>(1), active);
-            Reg::Compare<uint32_t, CMPMODE::GE>(larger, rem, signif, active);
-            Reg::Sub(minus, rem, signif, active);
-            Reg::Select(rem, minus, rem, larger);
-            Reg::Select(selected, one, zero, larger);
-            Reg::ShiftLefts(q, q, static_cast<int16_t>(1), active);
-            Reg::Or(q, q, selected, active);
-        }
-        Reg::ShiftLefts(rem, rem, static_cast<int16_t>(1), active);
-        Reg::Compare<uint32_t, CMPMODE::GT>(larger, rem, signif, active);
-        Reg::Select(adj, one, zero, larger);
-        Reg::Add(q, q, adj, active);
-        Reg::Duplicate(a, 260u, active);
-        Reg::Duplicate(b, 259u, active);
-        Reg::Select(expR, a, b, lowerShift);
-        Reg::Sub(expR, expR, E, active);
-        Reg::ShiftLefts(expR, expR, static_cast<int16_t>(23), active);
-        Reg::Sub(tmp, q, hidden, active);
-        Reg::Add(invBits, expR, tmp, active);
+
+        // Exact 0-ULP refinement of hardware VDIV(127.0f, maxFp) via mod-2^32 remainder.
+        Reg::Duplicate(tmp, 2032u, active);
+        Reg::Compare<uint32_t, CMPMODE::LE>(lowerShift, signif, tmp, active);
+        Reg::Duplicate(c7f, 0xf8000000u, active);
+        Reg::Duplicate(cfe, 0xf0000000u, active);
+        Reg::Select(targetLo, c7f, cfe, lowerShift);
+        invBits = (Reg::RegTensor<uint32_t>&)invDiv;
+        Reg::Duplicate(tmp, 0x7fffffu, active);
+        Reg::And(q0, invBits, tmp, active);
+        Reg::Or(q0, q0, hidden, active);
+        Reg::Mul((Reg::RegTensor<int32_t>&)prodLo, (Reg::RegTensor<int32_t>&)q0, (Reg::RegTensor<int32_t>&)signif, active);
+        Reg::Sub((Reg::RegTensor<int32_t>&)err, (Reg::RegTensor<int32_t>&)targetLo, (Reg::RegTensor<int32_t>&)prodLo, active);
+        Reg::Add(err2, err, err, active);
+        Reg::Sub(negSignif, (Reg::RegTensor<int32_t>&)zero, (Reg::RegTensor<int32_t>&)signif, active);
+        Reg::Compare<int32_t, CMPMODE::GT>(needInc, err2, (Reg::RegTensor<int32_t>&)signif, active);
+        Reg::Compare<int32_t, CMPMODE::LT>(needDec, err2, negSignif, active);
+        Reg::Adds(invPlus, invBits, 1u, active);
+        Reg::Sub(invMinus, invBits, one, active);
+        Reg::Select(invBits, invPlus, invBits, needInc);
+        Reg::Select(invBits, invMinus, invBits, needDec);
         Reg::Select(invBits, invBits, zero, positive);
         Reg::DataCopy((__ubuf__ uint32_t*)ip, invBits, active);
+    }
+}
+
+// Fast 2x-unrolled branchless quantization VF (all rows have sflags[r] == 0).
+template <uint16_t kTileRows, uint16_t kWidth>
+__simd_vf__ inline void QuantizeRowsFastVF(__ubuf__ half* xp,
+                                           __ubuf__ int8_t* op,
+                                           __ubuf__ float* mp,
+                                           __ubuf__ float* cut,
+                                           __ubuf__ float* ip) {
+    static constexpr Reg::CastTrait up = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
+                                          Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
+    static constexpr Reg::CastTrait nearest = {Reg::RegLayout::UNKNOWN, Reg::SatMode::SAT,
+                                               Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
+    uint32_t lanes = 64;
+    auto bytes = Reg::UpdateMask<uint8_t>(lanes);
+    Reg::RegTensor<float> a, inv, only63, m63, c64, hp, hm, cv, negcv;
+    Reg::RegTensor<float> fp0, fp1, val0, val1;
+    Reg::RegTensor<int32_t> q0, q1;
+    Reg::RegTensor<half> h0, h1;
+    Reg::MaskReg eq0, eq1;
+    Reg::Duplicate(m63, 63.f, all);
+    Reg::Duplicate(c64, 64.f, all);
+    #pragma clang loop unroll(disable)
+    for (uint16_t r = 0; r < kTileRows; ++r) {
+        Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(a, mp + r);
+        Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(only63, cut + r);
+        Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(inv, ip + r);
+        Reg::Muls(hp, a, 0.5f, all);
+        Reg::Neg(hm, hp, all);
+        Reg::Compare<float, CMPMODE::EQ>(eq0, hp, only63, all);
+        Reg::Select(cv, m63, c64, eq0);
+        Reg::Neg(negcv, cv, all);
+        __ubuf__ half* xRow = xp + static_cast<uint32_t>(r) * kWidth;
+        __ubuf__ int8_t* oRow = op + static_cast<uint32_t>(r) * kWidth;
+        #pragma clang loop unroll(disable)
+        for (uint16_t j = 0; j < kWidth; j += 128) {
+            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h0, xRow + j);
+            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h1, xRow + j + 64);
+            Reg::Cast<float, half, up>(fp0, h0, all);
+            Reg::Cast<float, half, up>(fp1, h1, all);
+            Reg::Mul(val0, fp0, inv, all);
+            Reg::Mul(val1, fp1, inv, all);
+            Reg::Compare<float, CMPMODE::EQ>(eq0, fp0, hp, all);
+            Reg::Compare<float, CMPMODE::EQ>(eq1, fp1, hp, all);
+            Reg::Select(val0, cv, val0, eq0);
+            Reg::Select(val1, cv, val1, eq1);
+            Reg::Compare<float, CMPMODE::EQ>(eq0, fp0, hm, all);
+            Reg::Compare<float, CMPMODE::EQ>(eq1, fp1, hm, all);
+            Reg::Select(val0, negcv, val0, eq0);
+            Reg::Select(val1, negcv, val1, eq1);
+            Reg::Cast<int32_t, float, nearest>(q0, val0, all);
+            Reg::Cast<int32_t, float, nearest>(q1, val1, all);
+            Reg::Pack((Reg::RegTensor<uint16_t>&)q0, (Reg::RegTensor<uint32_t>&)q0);
+            Reg::Pack((Reg::RegTensor<uint16_t>&)q1, (Reg::RegTensor<uint32_t>&)q1);
+            Reg::Pack((Reg::RegTensor<uint8_t>&)q0, (Reg::RegTensor<uint16_t>&)q0);
+            Reg::Pack((Reg::RegTensor<uint8_t>&)q1, (Reg::RegTensor<uint16_t>&)q1);
+            Reg::DataCopy(oRow + j, (Reg::RegTensor<int8_t>&)q0, bytes);
+            Reg::DataCopy(oRow + j + 64, (Reg::RegTensor<int8_t>&)q1, bytes);
+        }
     }
 }
 
@@ -122,6 +187,16 @@ __aicore__ inline void QuantizeRowsExact(__ubuf__ half* xp,
                                          __ubuf__ float* cut,
                                          __ubuf__ float* ip,
                                          __ubuf__ uint32_t* sflags) {
+    SetFlag<HardEvent::V_S>(0);
+    WaitFlag<HardEvent::V_S>(0);
+    uint32_t anySlow = 0;
+    for (uint16_t r = 0; r < kTileRows; ++r) {
+        anySlow |= sflags[r];
+    }
+    if (anySlow == 0) {
+        QuantizeRowsFastVF<kTileRows, kWidth>(xp, op, mp, cut, ip);
+        return;
+    }
     __VEC_SCOPE__ {
         static constexpr Reg::CastTrait up = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
                                               Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};

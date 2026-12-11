@@ -17,7 +17,8 @@ public:
     __aicore__ inline void InitWorkSpace(GM_ADDR workspace);
     __aicore__ inline void InitUB();
     __aicore__ inline void Process();
-    __aicore__ inline void RunRowMajorL2Norm64x128(LocalTensor<half> srcDstH, LocalTensor<float> dstF, LocalTensor<float> scratchF);
+    __aicore__ inline void RunNzL2Norm64x128(LocalTensor<half> srcDstH, LocalTensor<float> dstF, LocalTensor<float> scratchF,
+                                             LocalTensor<uint32_t> idx16, LocalTensor<uint32_t> invIdx);
     __aicore__ inline void ProcessFastMultiChunk(uint32_t fullChunks);
     __aicore__ inline void ProcessSequentialFP32();
     __aicore__ inline void ProcessSequentialFP32Range(uint32_t startTok, uint32_t count, bool readFromLs);
@@ -2350,60 +2351,111 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
 }
 
 template <>
-__aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::RunRowMajorL2Norm64x128(
-    LocalTensor<half> srcDstH, LocalTensor<float> dstF, LocalTensor<float> scratchF) {
-    (void)scratchF;
+__aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::RunNzL2Norm64x128(
+    LocalTensor<half> srcDstH, LocalTensor<float> dstF, LocalTensor<float> scratchF,
+    LocalTensor<uint32_t> idx16, LocalTensor<uint32_t> invIdx) {
+    // Operates directly on NZ [8, 64, 16] layout:
+    //   stripe s (0..7), 4-row group t4 (0..15) => 64 contiguous elements at s*1024 + t4*64.
+    // Batches all 64 rows into ONE 64-lane Sqrt + Div via Gather reduction & Gather broadcast!
     auto hPtr = reinterpret_cast<__ubuf__ half *>(srcDstH.GetPhyAddr());
     auto fPtr = reinterpret_cast<__ubuf__ float *>(dstF.GetPhyAddr());
+    auto sqBuf = reinterpret_cast<__ubuf__ float *>(scratchF.GetPhyAddr());       // [64, 16] = 1024 floats
+    auto invBuf = reinterpret_cast<__ubuf__ float *>(scratchF[1024].GetPhyAddr()); // 64 floats
+    auto idx16P = reinterpret_cast<__ubuf__ uint32_t *>(idx16.GetPhyAddr());
+    auto invIdxP = reinterpret_cast<__ubuf__ uint32_t *>(invIdx.GetPhyAddr());
     __VEC_SCOPE__ {
         auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
         static constexpr Reg::CastTrait h2f = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
                                                Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
         static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
                                                Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-        Reg::RegTensor<float> one;
+
+        // Pass 1: Promote FP16 -> FP32 (store to fPtr) and accumulate 8 stripes into [64, 16] partial sums.
+        #pragma clang loop unroll(disable)
+        for (uint16_t t4 = 0; t4 < 16; ++t4) {
+            const uint32_t off = static_cast<uint32_t>(t4) * 64u;
+            Reg::RegTensor<half> h0, h1;
+            Reg::RegTensor<float> x0, x1, sq0, sq1;
+            __ubuf__ half* hCur = hPtr + off;
+            __ubuf__ float* fCur = fPtr + off;
+            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h0, hCur);
+            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h1, hCur + 1024);
+            Reg::Cast<float, half, h2f>(x0, h0, all);
+            Reg::Cast<float, half, h2f>(x1, h1, all);
+            Reg::DataCopy(fCur, x0, all);
+            Reg::DataCopy(fCur + 1024, x1, all);
+            Reg::Mul(sq0, x0, x0, all);
+            Reg::Mul(sq1, x1, x1, all);
+            #pragma clang loop unroll(disable)
+            for (uint16_t s = 2; s < 8; s += 2) {
+                hCur += 2048;
+                fCur += 2048;
+                Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h0, hCur);
+                Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h1, hCur + 1024);
+                Reg::Cast<float, half, h2f>(x0, h0, all);
+                Reg::Cast<float, half, h2f>(x1, h1, all);
+                Reg::DataCopy(fCur, x0, all);
+                Reg::DataCopy(fCur + 1024, x1, all);
+                Reg::MulAddDst(sq0, x0, x0, all);
+                Reg::MulAddDst(sq1, x1, x1, all);
+            }
+            Reg::Add(sq0, sq0, sq1, all);
+            Reg::DataCopy(sqBuf + off, sq0, all);
+        }
+        Reg::LocalMemBar<Reg::MemType::VEC_STORE, Reg::MemType::VEC_LOAD>();
+
+        // Pass 1.5: Reduce 16 cols per row for all 64 rows in parallel -> ONE Sqrt + Div!
+        // Loop k=0..15 step 4 with advancing pointer so VF uses <= 6 base pointers (DSB == 0!).
+        Reg::RegTensor<uint32_t> gIdx;
+        Reg::LoadAlign(gIdx, idx16P);
+        Reg::RegTensor<float> acc, g0, g1, g2, g3, one;
+        Reg::Duplicate(acc, 0.0f, all);
+        __ubuf__ float* sCur = sqBuf;
+        #pragma clang loop unroll(disable)
+        for (uint16_t k = 0; k < 16; k += 4) {
+            Reg::Gather(g0, sCur + 0, gIdx, all);
+            Reg::Gather(g1, sCur + 1, gIdx, all);
+            Reg::Gather(g2, sCur + 2, gIdx, all);
+            Reg::Gather(g3, sCur + 3, gIdx, all);
+            Reg::Add(g0, g0, g1, all);
+            Reg::Add(g2, g2, g3, all);
+            Reg::Add(g0, g0, g2, all);
+            Reg::Add(acc, acc, g0, all);
+            sCur += 4;
+        }
+        Reg::Adds(acc, acc, 1.0e-6f, all);
+        Reg::Sqrt(acc, acc, all);
         Reg::Duplicate(one, 1.0f, all);
-        Reg::RegTensor<half> h00, h01, h10, h11;
-        Reg::RegTensor<float> x00, x01, x10, x11, sq0, sq1, r0, r1;
-        for (uint16_t t = 0; t < 64; t += 2) {
-            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h00, hPtr + t * 128);
-            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h01, hPtr + t * 128 + 64);
-            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h10, hPtr + (t + 1) * 128);
-            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h11, hPtr + (t + 1) * 128 + 64);
-            Reg::Cast<float, half, h2f>(x00, h00, all);
-            Reg::Cast<float, half, h2f>(x01, h01, all);
-            Reg::Cast<float, half, h2f>(x10, h10, all);
-            Reg::Cast<float, half, h2f>(x11, h11, all);
-            Reg::Mul(sq0, x00, x00, all);
-            Reg::Mul(sq1, x10, x10, all);
-            Reg::MulAddDst(sq0, x01, x01, all);
-            Reg::MulAddDst(sq1, x11, x11, all);
-            Reg::ReduceSum(r0, sq0, all);
-            Reg::ReduceSum(r1, sq1, all);
-            Reg::Duplicate(r0, r0, all);
-            Reg::Duplicate(r1, r1, all);
-            Reg::Adds(r0, r0, 1.0e-6f, all);
-            Reg::Adds(r1, r1, 1.0e-6f, all);
-            Reg::Sqrt(r0, r0, all);
-            Reg::Sqrt(r1, r1, all);
-            Reg::Div(r0, one, r0, all);
-            Reg::Div(r1, one, r1, all);
-            Reg::Mul(x00, x00, r0, all);
-            Reg::Mul(x01, x01, r0, all);
-            Reg::Mul(x10, x10, r1, all);
-            Reg::Mul(x11, x11, r1, all);
-            Reg::DataCopy(fPtr + t * 128, x00, all);
-            Reg::DataCopy(fPtr + t * 128 + 64, x01, all);
-            Reg::DataCopy(fPtr + (t + 1) * 128, x10, all);
-            Reg::DataCopy(fPtr + (t + 1) * 128 + 64, x11, all);
-            Reg::Cast<half, float, f2h>(h00, x00, all);
-            Reg::Cast<half, float, f2h>(h01, x01, all);
-            Reg::Cast<half, float, f2h>(h10, x10, all);
-            Reg::Cast<half, float, f2h>(h11, x11, all);
-            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hPtr + t * 128, h00, all);
-            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hPtr + t * 128 + 64, h01, all);
-            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hPtr + (t + 1) * 128, h10, all);
-            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hPtr + (t + 1) * 128 + 64, h11, all);
+        Reg::Div(acc, one, acc, all);
+        Reg::DataCopy(invBuf, acc, all);
+        Reg::LocalMemBar<Reg::MemType::VEC_STORE, Reg::MemType::VEC_LOAD>();
+
+        // Pass 2: Broadcast 4-row inv scale via Gather and normalize all 8 stripes in place (2x interleaved).
+        Reg::RegTensor<uint32_t> bIdx;
+        Reg::LoadAlign(bIdx, invIdxP);
+        #pragma clang loop unroll(disable)
+        for (uint16_t t4 = 0; t4 < 16; ++t4) {
+            const uint32_t off = static_cast<uint32_t>(t4) * 64u;
+            Reg::RegTensor<float> vInv, x0, x1;
+            Reg::RegTensor<half> h0, h1;
+            Reg::Gather(vInv, invBuf + t4 * 4u, bIdx, all);
+            __ubuf__ half* hCur = hPtr + off;
+            __ubuf__ float* fCur = fPtr + off;
+            #pragma clang loop unroll(disable)
+            for (uint16_t s = 0; s < 8; s += 2) {
+                Reg::DataCopy(x0, fCur);
+                Reg::DataCopy(x1, fCur + 1024);
+                Reg::Mul(x0, x0, vInv, all);
+                Reg::Mul(x1, x1, vInv, all);
+                Reg::DataCopy(fCur, x0, all);
+                Reg::DataCopy(fCur + 1024, x1, all);
+                Reg::Cast<half, float, f2h>(h0, x0, all);
+                Reg::Cast<half, float, f2h>(h1, x1, all);
+                Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hCur, h0, all);
+                Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hCur + 1024, h1, all);
+                hCur += 2048;
+                fCur += 2048;
+            }
         }
     }
 }
@@ -2491,14 +2543,42 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
     }
     SetFlag<HardEvent::MTE3_MTE1>(0);
 
-    // Persistent column index ramp {0.0f .. 63.0f} in ub_temp7[320..383].
+    // Persistent column index ramp {0.0f .. 63.0f} in ub_temp7[320..383],
+    // NZ Gather reduction indices {0, 16, ..., 63*16} in ub_temp7[384..447],
+    // 4-row x16 broadcast indices {0x16, 1x16, 2x16, 3x16} in ub_temp7[448..511],
+    // and uint32 NZ->ND row Gather indices for 64x128 & 128x128 in ub_temp7[2560..2687].
+    LocalTensor<uint32_t> ubIdx16 = ub_temp7[384].ReinterpretCast<uint32_t>();
+    LocalTensor<uint32_t> ubInvIdx = ub_temp7[448].ReinterpretCast<uint32_t>();
+    LocalTensor<uint32_t> ubNz2Nd64 = ub_temp7[2560].ReinterpretCast<uint32_t>();
+    LocalTensor<uint32_t> ubNz2Nd128 = ub_temp7[2624].ReinterpretCast<uint32_t>();
     {
         auto idxPtr = reinterpret_cast<__ubuf__ int32_t *>(ub_temp0.GetPhyAddr());
+        auto i16Ptr = reinterpret_cast<__ubuf__ uint32_t *>(ubIdx16.GetPhyAddr());
+        auto invPtr = reinterpret_cast<__ubuf__ uint32_t *>(ubInvIdx.GetPhyAddr());
+        auto n64Ptr = reinterpret_cast<__ubuf__ uint32_t *>(ubNz2Nd64.GetPhyAddr());
+        auto n128Ptr = reinterpret_cast<__ubuf__ uint32_t *>(ubNz2Nd128.GetPhyAddr());
         __VEC_SCOPE__ {
             auto all = Reg::CreateMask<int32_t, Reg::MaskPattern::ALL>();
+            auto allU = Reg::CreateMask<uint32_t, Reg::MaskPattern::ALL>();
             Reg::RegTensor<int32_t> ci;
+            Reg::RegTensor<uint32_t> u16, uInv, stripe, word, m7, o64, o128;
             Reg::Arange(ci, 0);
             Reg::DataCopy(idxPtr, ci, all);
+            Reg::ShiftLefts(u16, (Reg::RegTensor<uint32_t>&)ci, static_cast<int16_t>(4), allU);
+            Reg::DataCopy(i16Ptr, u16, allU);
+            Reg::ShiftRights(uInv, (Reg::RegTensor<uint32_t>&)ci, static_cast<int16_t>(4), allU);
+            Reg::DataCopy(invPtr, uInv, allU);
+            // stripe = ci >> 3 (0..7), word = ci & 7 (0..7)
+            Reg::Duplicate(m7, 7u, allU);
+            Reg::ShiftRights(stripe, (Reg::RegTensor<uint32_t>&)ci, static_cast<int16_t>(3), allU);
+            Reg::And(word, (Reg::RegTensor<uint32_t>&)ci, m7, allU);
+            // NZ->ND 64x128: stripe * 512 + word; 128x128: stripe * 1024 + word
+            Reg::ShiftLefts(o64, stripe, static_cast<int16_t>(9), allU);
+            Reg::Add(o64, o64, word, allU);
+            Reg::DataCopy(n64Ptr, o64, allU);
+            Reg::ShiftLefts(o128, stripe, static_cast<int16_t>(10), allU);
+            Reg::Add(o128, o128, word, allU);
+            Reg::DataCopy(n128Ptr, o128, allU);
         }
     }
     PipeBarrier<PIPE_V>();
@@ -2508,16 +2588,21 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
     // Disjoint attn FP16 staging inside ub_temp7[2 KiB .. 10 KiB).
     LocalTensor<half> ubAttnStage = ub_temp_half_7[1024];
 
-    // Nd2Nz params for direct GM->L1 initial_state [128, 128] FP16 -> NZ.
+    // Nd2Nz params for direct GM->L1 NZ loads (eliminates UB2L1_ND2NZ on K, Q, V, q_gexp, k_decay!).
     Nd2NzParams lsNzParams{};
-    lsNzParams.ndNum = 1;
-    lsNzParams.nValue = 128;
-    lsNzParams.dValue = 128;
-    lsNzParams.srcNdMatrixStride = 0;
-    lsNzParams.srcDValue = 128;
-    lsNzParams.dstNzC0Stride = 128;
-    lsNzParams.dstNzNStride = 1;
-    lsNzParams.dstNzMatrixStride = 0;
+    lsNzParams.ndNum = 1; lsNzParams.nValue = 128; lsNzParams.dValue = 128;
+    lsNzParams.srcNdMatrixStride = 0; lsNzParams.srcDValue = 128;
+    lsNzParams.dstNzC0Stride = 128; lsNzParams.dstNzNStride = 1; lsNzParams.dstNzMatrixStride = 0;
+
+    Nd2NzParams qkNzParams{};
+    qkNzParams.ndNum = 1; qkNzParams.nValue = 64; qkNzParams.dValue = 128;
+    qkNzParams.srcNdMatrixStride = 0; qkNzParams.srcDValue = 16 * 128;
+    qkNzParams.dstNzC0Stride = 64; qkNzParams.dstNzNStride = 1; qkNzParams.dstNzMatrixStride = 0;
+
+    Nd2NzParams vNzParams{};
+    vNzParams.ndNum = 1; vNzParams.nValue = 64; vNzParams.dValue = 128;
+    vNzParams.srcNdMatrixStride = 0; vNzParams.srcDValue = 32 * 128;
+    vNzParams.dstNzC0Stride = 64; vNzParams.dstNzNStride = 1; vNzParams.dstNzMatrixStride = 0;
 
     const uint32_t totalQkIters = 16 * fullChunks;
     const uint32_t totalVIters = totalQkIters * 2;
@@ -2543,21 +2628,15 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
     }
     {
         WaitFlag<HardEvent::MTE1_MTE2>(0);
-        LoadQKVHalf(l1_k_raw[0], kGlobal[0], 64, 16);
-        LoadQKVHalf(l1_q_raw[0], qGlobal[0], 64, 16);
+        DataCopy<half>(l1_k_raw[0], kGlobal[0], qkNzParams);
+        DataCopy<half>(l1_q_raw[0], qGlobal[0], qkNzParams);
         SetFlag<HardEvent::MTE2_MTE1>(0);
     }
     {
         WaitFlag<HardEvent::MTE1_MTE2>(2);
-        LoadQKVHalf(l1_v_raw[0], vGlobal[0], 64, 32);
+        DataCopy<half>(l1_v_raw[0], vGlobal[0], vNzParams);
         SetFlag<HardEvent::MTE2_MTE1>(2);
     }
-
-    DataCopyParams lsStoreParams;
-    lsStoreParams.blockCount = 128;
-    lsStoreParams.blockLen = 1;
-    lsStoreParams.srcStride = 0;
-    lsStoreParams.dstStride = 7;
 
     for (uint32_t qh = 0; qh < 16; ++qh) {
         const uint32_t pairSlot = qh & 1;
@@ -2582,12 +2661,12 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                 const uint32_t slot = nIt & 1;
                 const uint32_t qkOff = ((pc * 64) * 16 + pqh) * 128;
                 WaitFlag<HardEvent::MTE1_MTE2>(slot);
-                LoadQKVHalf(l1_k_raw[slot * 8192], kGlobal[qkOff], 64, 16);
-                LoadQKVHalf(l1_q_raw[slot * 8192], qGlobal[qkOff], 64, 16);
+                DataCopy<half>(l1_k_raw[slot * 8192], kGlobal[qkOff], qkNzParams);
+                DataCopy<half>(l1_q_raw[slot * 8192], qGlobal[qkOff], qkNzParams);
                 SetFlag<HardEvent::MTE2_MTE1>(slot);
             }
 
-            // Phase 1: Move K & Q from L1->UB (overlapped with previous sub=1 lsGlobal MTE3!).
+            // Phase 1: Move NZ K & Q from L1->UB (overlapped with previous sub=1 lsGlobal MTE3!).
             // K L2Norm writes ub_temp2 (32..64 KiB) so ub_temp4 (64..96 KiB) can keep draining lsGlobal.
             WaitFlag<HardEvent::V_MTE1>(3);
             WaitFlag<HardEvent::MTE3_MTE1>(6);
@@ -2599,10 +2678,10 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
 
             WaitFlag<HardEvent::MTE3_V>(6);
             WaitFlag<HardEvent::MTE1_V>(0);
-            RunRowMajorL2Norm64x128(ub_temp_half_0, ub_temp2, ub_temp6);
+            RunNzL2Norm64x128(ub_temp_half_0, ub_temp2, ub_temp6, ubIdx16, ubInvIdx);
             SetFlag<HardEvent::V_MTE3>(0);
             WaitFlag<HardEvent::V_MTE3>(0);
-            UB2L1_ND2NZ(l1_k_nz, ub_temp_half_0, 64, 128);
+            DataCopy<half>(l1_k_nz, ub_temp_half_0, 8192);
             DataCopy<float>(l1_k_fp32, ub_temp2, 8192);
             SetFlag<HardEvent::MTE3_MTE1>(1);
             SetFlag<HardEvent::MTE3_V>(0);
@@ -2610,7 +2689,7 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
             // Now wait for previous lsGlobal MTE3 from ub_temp_half_4 before Q L2Norm writes ub_temp4.
             WaitFlag<HardEvent::MTE3_V>(3);
             WaitFlag<HardEvent::MTE3_MTE1>(4);
-            RunRowMajorL2Norm64x128(ub_temp_half_1, ub_temp4, ub_temp6);
+            RunNzL2Norm64x128(ub_temp_half_1, ub_temp4, ub_temp6, ubIdx16, ubInvIdx);
             SetFlag<HardEvent::V_MTE3>(1);
 
             WaitFlag<HardEvent::MTE3_MTE1>(1);
@@ -2618,7 +2697,7 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
             SetFlag<HardEvent::FIX_MTE1>(0);
 
             WaitFlag<HardEvent::V_MTE3>(1);
-            UB2L1_ND2NZ(l1_q_nz, ub_temp_half_1, 64, 128);
+            DataCopy<half>(l1_q_nz, ub_temp_half_1, 8192);
             DataCopy<float>(l1_q_fp32, ub_temp4, 8192);
             SetFlag<HardEvent::MTE3_MTE1>(2);
             SetFlag<HardEvent::MTE3_V>(1);
@@ -2649,8 +2728,6 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
             DataCopy<float>(l1_qk_nd_f32, ub_temp3, 4096);
             SetFlag<HardEvent::MTE3_MTE1>(5);
             SetFlag<HardEvent::MTE3_V>(0);
-            WaitFlag<HardEvent::MTE3_V>(0);
-            WaitFlag<HardEvent::MTE3_MTE1>(5);
 
             // Ensure initial_state NZ pair is loaded in L1 before chunk 0 uses it.
             if (chunk == 0) {
@@ -2676,16 +2753,16 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                     const uint32_t slot = nv & 1;
                     const uint32_t vOff = ((pc * 64) * 32 + pnh) * 128;
                     WaitFlag<HardEvent::MTE1_MTE2>(2 + slot);
-                    LoadQKVHalf(l1_v_raw[slot * 8192], vGlobal[vOff], 64, 32);
+                    DataCopy<half>(l1_v_raw[slot * 8192], vGlobal[vOff], vNzParams);
                     SetFlag<HardEvent::MTE2_MTE1>(2 + slot);
                 }
 
-                // Step 1: Load per-head g/beta (and KK/QK for sub=1) + V (from L1->UB).
-                // Note: sub=1 overlaps completely with sub=0's async lsGlobal MTE3 from ub_temp_half_4!
+                // Step 1: Load per-head g/beta (and KK/QK for sub=1) + NZ V (from L1->UB).
                 if (qh == 0 && chunk == 0 && sub == 0) {
                     WaitFlag<HardEvent::MTE3_MTE1>(0);
                 }
                 if (sub == 1) {
+                    WaitFlag<HardEvent::MTE3_MTE1>(5);
                     WaitFlag<HardEvent::MTE3_MTE1>(6);
                     DataCopy<float>(ub_temp2, l1_kk_nd_f32, 4096);
                     DataCopy<float>(ub_temp3, l1_qk_nd_f32, 4096);
@@ -2704,7 +2781,7 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                 }
                 WaitFlag<HardEvent::MTE1_V>(0);
 
-                // Step 2: Fused g_exp, beta_gexp, decay_last, negL (ub_temp0), and attn_half (ubAttnStage).
+                // Step 2: 2x-interleaved g_exp, beta_gexp, decay_last, negL (ub_temp0), and attn_half (ubAttnStage).
                 {
                     auto ubG = reinterpret_cast<__ubuf__ float *>(ub_temp7[0].GetPhyAddr());
                     auto ubB = reinterpret_cast<__ubuf__ float *>(ub_temp7[64].GetPhyAddr());
@@ -2721,9 +2798,9 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                         static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
                                                                Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
                         Reg::RegTensor<float> vg, vb, vgExp, vbg, vcols, gLast, vDecLast, zero;
-                        Reg::RegTensor<float> gi, bi, rowf, decay, kk, qk, tmp;
-                        Reg::RegTensor<half> hAttn;
-                        Reg::MaskReg strictLower, lowerIncl;
+                        Reg::RegTensor<float> gi0, gi1, bi0, bi1, rf0, rf1, dec0, dec1, kk0, kk1, qk0, qk1, t0, t1;
+                        Reg::RegTensor<half> hAttn0, hAttn1;
+                        Reg::MaskReg sl0, sl1, li0, li1;
                         Reg::DataCopy(vg, ubG);
                         Reg::DataCopy(vb, ubB);
                         Reg::DataCopy(vcols, ubCols);
@@ -2735,37 +2812,60 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                         Reg::ExpSub(vDecLast, gLast, vg, all);
                         Reg::DataCopy(ubDecLast, vDecLast, all);
                         Reg::Duplicate(zero, 0.0f, all);
-                        for (uint16_t i = 0; i < 64; ++i) {
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(gi, ubG + i);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(bi, ubB + i);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(rowf, ubCols + i);
-                            Reg::ExpSub(decay, gi, vg, all);
-                            Reg::Compare<float, CMPMODE::LT>(strictLower, vcols, rowf, all);
-                            Reg::Compare<float, CMPMODE::LE>(lowerIncl, vcols, rowf, all);
-                            Reg::DataCopy(kk, ubKK + i * 64);
-                            Reg::Mul(tmp, kk, decay, all);
-                            Reg::Mul(tmp, tmp, bi, all);
-                            Reg::Neg(tmp, tmp, all);
-                            Reg::Select(tmp, tmp, zero, strictLower);
-                            Reg::DataCopy(ubNegL + i * 64, tmp, all);
-                            Reg::DataCopy(qk, ubQK + i * 64);
-                            Reg::Mul(tmp, qk, decay, all);
-                            Reg::Select(tmp, tmp, zero, lowerIncl);
-                            Reg::Cast<half, float, f2h>(hAttn, tmp, all);
-                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAttnH + i * 64, hAttn, all);
+                        #pragma clang loop unroll(disable)
+                        for (uint16_t i = 0; i < 64; i += 2) {
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(gi0, ubG + i);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(gi1, ubG + i + 1);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(bi0, ubB + i);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(bi1, ubB + i + 1);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(rf0, ubCols + i);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(rf1, ubCols + i + 1);
+                            Reg::ExpSub(dec0, gi0, vg, all);
+                            Reg::ExpSub(dec1, gi1, vg, all);
+                            Reg::Compare<float, CMPMODE::LT>(sl0, vcols, rf0, all);
+                            Reg::Compare<float, CMPMODE::LT>(sl1, vcols, rf1, all);
+                            Reg::Compare<float, CMPMODE::LE>(li0, vcols, rf0, all);
+                            Reg::Compare<float, CMPMODE::LE>(li1, vcols, rf1, all);
+                            Reg::DataCopy(kk0, ubKK + i * 64);
+                            Reg::DataCopy(kk1, ubKK + (i + 1) * 64);
+                            Reg::Mul(t0, kk0, dec0, all);
+                            Reg::Mul(t1, kk1, dec1, all);
+                            Reg::Mul(t0, t0, bi0, all);
+                            Reg::Mul(t1, t1, bi1, all);
+                            Reg::Neg(t0, t0, all);
+                            Reg::Neg(t1, t1, all);
+                            Reg::Select(t0, t0, zero, sl0);
+                            Reg::Select(t1, t1, zero, sl1);
+                            Reg::DataCopy(ubNegL + i * 64, t0, all);
+                            Reg::DataCopy(ubNegL + (i + 1) * 64, t1, all);
+                            Reg::DataCopy(qk0, ubQK + i * 64);
+                            Reg::DataCopy(qk1, ubQK + (i + 1) * 64);
+                            Reg::Mul(t0, qk0, dec0, all);
+                            Reg::Mul(t1, qk1, dec1, all);
+                            Reg::Select(t0, t0, zero, li0);
+                            Reg::Select(t1, t1, zero, li1);
+                            Reg::Cast<half, float, f2h>(hAttn0, t0, all);
+                            Reg::Cast<half, float, f2h>(hAttn1, t1, all);
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAttnH + i * 64, hAttn0, all);
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAttnH + (i + 1) * 64, hAttn1, all);
                         }
                     }
                 }
-                // Scale V early and push BOTH attn & vchunk to L1 on MTE3 completely overlapped with Step 3+4!
+                // Scale NZ V early and push attn (ND2NZ) + vchunk (1 linear burst!) overlapped with Step 3+4!
                 WaitFlag<HardEvent::MTE1_V>(1);
                 Muls<half>(ub_temp_half_6, ub_temp_half_6, debug_vscale, 8192);
                 SetFlag<HardEvent::V_MTE3>(0);
                 WaitFlag<HardEvent::V_MTE3>(0);
                 UB2L1_ND2NZ(l1_attn_nz, ubAttnStage, 64, 64);
-                UB2L1_ND2NZ(l1_vchunk_nz, ub_temp_half_6, 64, 128);
+                DataCopy<half>(l1_vchunk_nz, ub_temp_half_6, 8192);
+                if (sub == 0) {
+                    // Wait for l1_kk_nd_f32/l1_qk_nd_f32 MTE3 before Step 3+4 overwrites ub_temp_half_2/3.
+                    WaitFlag<HardEvent::MTE3_V>(0);
+                }
 
                 // Step 3 + Step 4 FUSED: Single-__VEC_SCOPE__ 8-row-blocked FP32 forward sub
-                // A = (I + L)^{-1} immediately producing ab = A*beta and abg = A*beta*gexp in FP16!
+                // Right-looking intra-8-row triangular update (zero back-to-back RAW stalls, bit-identical FMA order)
+                // + 4-way interleaved ab/abg emission!
                 {
                     auto ubCols = reinterpret_cast<__ubuf__ float *>(ub_temp7[320].GetPhyAddr());
                     auto ubB = reinterpret_cast<__ubuf__ float *>(ub_temp7[64].GetPhyAddr());
@@ -2784,10 +2884,11 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                         Reg::DataCopy(vbg, ubBG);
                         Reg::Duplicate(zero, 0.0f, all);
                         Reg::Duplicate(one, 1.0f, all);
+                        #pragma clang loop unroll(disable)
                         for (uint16_t rb = 0; rb < 64; rb += 8) {
                             Reg::RegTensor<float> a0, a1, a2, a3, a4, a5, a6, a7;
-                            Reg::RegTensor<float> rf, aj, c0, c1, t0, t1;
-                            Reg::RegTensor<half> h0, h1;
+                            Reg::RegTensor<float> rf, aj, c0, c1, t0, t1, t2, t3;
+                            Reg::RegTensor<half> h0, h1, h2, h3;
                             Reg::MaskReg mk;
                             Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(rf, ubCols + rb + 0); Reg::Compare<float, CMPMODE::EQ>(mk, vcols, rf, all); Reg::Select(a0, one, zero, mk);
                             Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(rf, ubCols + rb + 1); Reg::Compare<float, CMPMODE::EQ>(mk, vcols, rf, all); Reg::Select(a1, one, zero, mk);
@@ -2798,6 +2899,7 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                             Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(rf, ubCols + rb + 6); Reg::Compare<float, CMPMODE::EQ>(mk, vcols, rf, all); Reg::Select(a6, one, zero, mk);
                             Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(rf, ubCols + rb + 7); Reg::Compare<float, CMPMODE::EQ>(mk, vcols, rf, all); Reg::Select(a7, one, zero, mk);
 
+                            #pragma clang loop unroll(disable)
                             for (uint16_t j = 0; j < rb; ++j) {
                                 Reg::DataCopy(aj, ubA + j * 64);
                                 Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 0) * 64 + j);
@@ -2814,41 +2916,57 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                                 Reg::MulAddDst(a6, c0, aj, all); Reg::MulAddDst(a7, c1, aj, all);
                             }
 
-                            // Intra-8-row triangular updates.
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 1) * 64 + (rb + 0)); Reg::MulAddDst(a1, c0, a0, all);
+                            // Right-looking intra-8-row triangular updates (column-major: zero RAW stalls!).
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 1) * 64 + (rb + 0));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 2) * 64 + (rb + 0));
+                            Reg::MulAddDst(a1, c0, a0, all); Reg::MulAddDst(a2, c1, a0, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 3) * 64 + (rb + 0));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 4) * 64 + (rb + 0));
+                            Reg::MulAddDst(a3, c0, a0, all); Reg::MulAddDst(a4, c1, a0, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 5) * 64 + (rb + 0));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 6) * 64 + (rb + 0));
+                            Reg::MulAddDst(a5, c0, a0, all); Reg::MulAddDst(a6, c1, a0, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 7) * 64 + (rb + 0));
+                            Reg::MulAddDst(a7, c0, a0, all);
 
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 2) * 64 + (rb + 0)); Reg::MulAddDst(a2, c0, a0, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 2) * 64 + (rb + 1)); Reg::MulAddDst(a2, c1, a1, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 2) * 64 + (rb + 1));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 3) * 64 + (rb + 1));
+                            Reg::MulAddDst(a2, c0, a1, all); Reg::MulAddDst(a3, c1, a1, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 4) * 64 + (rb + 1));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 5) * 64 + (rb + 1));
+                            Reg::MulAddDst(a4, c0, a1, all); Reg::MulAddDst(a5, c1, a1, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 6) * 64 + (rb + 1));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 7) * 64 + (rb + 1));
+                            Reg::MulAddDst(a6, c0, a1, all); Reg::MulAddDst(a7, c1, a1, all);
 
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 3) * 64 + (rb + 0)); Reg::MulAddDst(a3, c0, a0, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 3) * 64 + (rb + 1)); Reg::MulAddDst(a3, c1, a1, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 3) * 64 + (rb + 2)); Reg::MulAddDst(a3, c0, a2, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 3) * 64 + (rb + 2));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 4) * 64 + (rb + 2));
+                            Reg::MulAddDst(a3, c0, a2, all); Reg::MulAddDst(a4, c1, a2, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 5) * 64 + (rb + 2));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 6) * 64 + (rb + 2));
+                            Reg::MulAddDst(a5, c0, a2, all); Reg::MulAddDst(a6, c1, a2, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 7) * 64 + (rb + 2));
+                            Reg::MulAddDst(a7, c0, a2, all);
 
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 4) * 64 + (rb + 0)); Reg::MulAddDst(a4, c0, a0, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 4) * 64 + (rb + 1)); Reg::MulAddDst(a4, c1, a1, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 4) * 64 + (rb + 2)); Reg::MulAddDst(a4, c0, a2, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 4) * 64 + (rb + 3)); Reg::MulAddDst(a4, c1, a3, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 4) * 64 + (rb + 3));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 5) * 64 + (rb + 3));
+                            Reg::MulAddDst(a4, c0, a3, all); Reg::MulAddDst(a5, c1, a3, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 6) * 64 + (rb + 3));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 7) * 64 + (rb + 3));
+                            Reg::MulAddDst(a6, c0, a3, all); Reg::MulAddDst(a7, c1, a3, all);
 
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 5) * 64 + (rb + 0)); Reg::MulAddDst(a5, c0, a0, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 5) * 64 + (rb + 1)); Reg::MulAddDst(a5, c1, a1, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 5) * 64 + (rb + 2)); Reg::MulAddDst(a5, c0, a2, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 5) * 64 + (rb + 3)); Reg::MulAddDst(a5, c1, a3, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 5) * 64 + (rb + 4)); Reg::MulAddDst(a5, c0, a4, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 5) * 64 + (rb + 4));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 6) * 64 + (rb + 4));
+                            Reg::MulAddDst(a5, c0, a4, all); Reg::MulAddDst(a6, c1, a4, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 7) * 64 + (rb + 4));
+                            Reg::MulAddDst(a7, c0, a4, all);
 
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 6) * 64 + (rb + 0)); Reg::MulAddDst(a6, c0, a0, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 6) * 64 + (rb + 1)); Reg::MulAddDst(a6, c1, a1, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 6) * 64 + (rb + 2)); Reg::MulAddDst(a6, c0, a2, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 6) * 64 + (rb + 3)); Reg::MulAddDst(a6, c1, a3, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 6) * 64 + (rb + 4)); Reg::MulAddDst(a6, c0, a4, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 6) * 64 + (rb + 5)); Reg::MulAddDst(a6, c1, a5, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 6) * 64 + (rb + 5));
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 7) * 64 + (rb + 5));
+                            Reg::MulAddDst(a6, c0, a5, all); Reg::MulAddDst(a7, c1, a5, all);
 
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 7) * 64 + (rb + 0)); Reg::MulAddDst(a7, c0, a0, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 7) * 64 + (rb + 1)); Reg::MulAddDst(a7, c1, a1, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 7) * 64 + (rb + 2)); Reg::MulAddDst(a7, c0, a2, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 7) * 64 + (rb + 3)); Reg::MulAddDst(a7, c1, a3, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 7) * 64 + (rb + 4)); Reg::MulAddDst(a7, c0, a4, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c1, ubNegL + (rb + 7) * 64 + (rb + 5)); Reg::MulAddDst(a7, c1, a5, all);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 7) * 64 + (rb + 6)); Reg::MulAddDst(a7, c0, a6, all);
+                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(c0, ubNegL + (rb + 7) * 64 + (rb + 6));
+                            Reg::MulAddDst(a7, c0, a6, all);
 
                             if (rb < 56) {
                                 Reg::DataCopy(ubA + (rb + 0) * 64, a0, all);
@@ -2861,16 +2979,26 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                                 Reg::DataCopy(ubA + (rb + 7) * 64, a7, all);
                             }
 
-#define EMIT_AB_ROW(AR, OFF) \
-                            Reg::Mul(t0, AR, vb, all); \
-                            Reg::Cast<half, float, f2h>(h0, t0, all); \
-                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAbH + (rb + (OFF)) * 64, h0, all); \
-                            Reg::Mul(t1, AR, vbg, all); \
-                            Reg::Cast<half, float, f2h>(h1, t1, all); \
-                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAbgH + (rb + (OFF)) * 64, h1, all)
-                            EMIT_AB_ROW(a0, 0); EMIT_AB_ROW(a1, 1); EMIT_AB_ROW(a2, 2); EMIT_AB_ROW(a3, 3);
-                            EMIT_AB_ROW(a4, 4); EMIT_AB_ROW(a5, 5); EMIT_AB_ROW(a6, 6); EMIT_AB_ROW(a7, 7);
-#undef EMIT_AB_ROW
+#define EMIT_AB_QUAD(R0, R1, R2, R3, BASE) \
+                            Reg::Mul(t0, R0, vb, all); Reg::Mul(t1, R1, vb, all); \
+                            Reg::Mul(t2, R2, vb, all); Reg::Mul(t3, R3, vb, all); \
+                            Reg::Cast<half, float, f2h>(h0, t0, all); Reg::Cast<half, float, f2h>(h1, t1, all); \
+                            Reg::Cast<half, float, f2h>(h2, t2, all); Reg::Cast<half, float, f2h>(h3, t3, all); \
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAbH + (rb + (BASE) + 0) * 64, h0, all); \
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAbH + (rb + (BASE) + 1) * 64, h1, all); \
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAbH + (rb + (BASE) + 2) * 64, h2, all); \
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAbH + (rb + (BASE) + 3) * 64, h3, all); \
+                            Reg::Mul(t0, R0, vbg, all); Reg::Mul(t1, R1, vbg, all); \
+                            Reg::Mul(t2, R2, vbg, all); Reg::Mul(t3, R3, vbg, all); \
+                            Reg::Cast<half, float, f2h>(h0, t0, all); Reg::Cast<half, float, f2h>(h1, t1, all); \
+                            Reg::Cast<half, float, f2h>(h2, t2, all); Reg::Cast<half, float, f2h>(h3, t3, all); \
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAbgH + (rb + (BASE) + 0) * 64, h0, all); \
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAbgH + (rb + (BASE) + 1) * 64, h1, all); \
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAbgH + (rb + (BASE) + 2) * 64, h2, all); \
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubAbgH + (rb + (BASE) + 3) * 64, h3, all)
+                            EMIT_AB_QUAD(a0, a1, a2, a3, 0);
+                            EMIT_AB_QUAD(a4, a5, a6, a7, 4);
+#undef EMIT_AB_QUAD
 
                             if (rb < 56) {
                                 Reg::LocalMemBar<Reg::MemType::VEC_STORE, Reg::MemType::VEC_LOAD>();
@@ -2880,6 +3008,8 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                 }
 
                 // Emit abg FIRST so kcumdecay starts immediately while ab finishes on MTE3!
+                // Simultaneously prefetch l1_q_fp32 + l1_k_fp32 via MTE1 (overlapped with MTE3 ND2NZ!)
+                // so q_gexp/k_decay Vector starts IMMEDIATELY in parallel with kcumdecay + avchunk Cube!
                 SetFlag<HardEvent::V_MTE3>(0);
                 WaitFlag<HardEvent::V_MTE3>(0);
                 UB2L1_ND2NZ(l1_abg_nz, ub_temp_half_3, 64, 64);
@@ -2888,17 +3018,8 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                 SetFlag<HardEvent::MTE3_MTE1>(3);
                 SetFlag<HardEvent::MTE3_V>(1);
 
-                // Step 5: Double-buffered Cube matmuls overlapped with Vector (q_gexp, k_decay, vnew).
-                WaitFlag<HardEvent::MTE3_MTE1>(1);
-                MatMulSlotL1NZ<0>(0, l1_kcumdecay_nz, l1_abg_nz, l1_k_nz, 64, 128, 64);
-                SetFlag<HardEvent::FIX_MTE1>(0);
-
-                // Launch avchunk on Cube slot 1 immediately while kcumdecay runs!
-                WaitFlag<HardEvent::MTE3_MTE1>(3);
-                MatMulSlotL1NZ<0>(1, l1_avchunk_nz, l1_ab_nz, l1_vchunk_nz, 64, 128, 64);
-                SetFlag<HardEvent::FIX_MTE1>(1);
-
-                // Wait for sub=0's async lsGlobal MTE3 from ub_temp_half_4 before loading k_fp32 into ub_temp4.
+                SetFlag<HardEvent::V_MTE1>(1);
+                WaitFlag<HardEvent::V_MTE1>(1);
                 if (sub == 1) {
                     WaitFlag<HardEvent::MTE3_MTE1>(4);
                     WaitFlag<HardEvent::MTE3_V>(3);
@@ -2907,57 +3028,90 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                 DataCopy<float>(ub_temp4, l1_k_fp32, 8192);
                 SetFlag<HardEvent::MTE1_V>(1);
 
-                WaitFlag<HardEvent::FIX_MTE1>(0);
-                MatMulSlotL1NZ<0>(0, l1_vprime_nz, l1_kcumdecay_nz, curLsNz, 64, 128, 128);
+                // Step 5: Double-buffered Cube matmuls overlapped with NZ-layout Vector (q_gexp, k_decay).
+                WaitFlag<HardEvent::MTE3_MTE1>(1);
+                MatMulSlotL1NZ<0>(0, l1_kcumdecay_nz, l1_abg_nz, l1_k_nz, 64, 128, 64);
                 SetFlag<HardEvent::FIX_MTE1>(0);
+
+                WaitFlag<HardEvent::MTE3_MTE1>(3);
+                MatMulSlotL1NZ<0>(1, l1_avchunk_nz, l1_ab_nz, l1_vchunk_nz, 64, 128, 64);
+                SetFlag<HardEvent::FIX_MTE1>(1);
 
                 WaitFlag<HardEvent::MTE1_V>(1);
                 WaitFlag<HardEvent::MTE3_V>(1);
+                // Compute q_gexp and k_decay DIRECTLY in NZ [8, 64, 16] layout -> 1 linear 16 KiB MTE3 burst each!
+                // First expand gExp/decLast (64 -> 1024 floats in ub_temp6), then stream stripes linearly.
                 {
                     auto ubQ = reinterpret_cast<__ubuf__ float *>(ub_temp0.GetPhyAddr());
                     auto ubK = reinterpret_cast<__ubuf__ float *>(ub_temp4.GetPhyAddr());
                     auto ubGExp = reinterpret_cast<__ubuf__ float *>(ub_temp7[128].GetPhyAddr());
                     auto ubDecLast = reinterpret_cast<__ubuf__ float *>(ub_temp7[256].GetPhyAddr());
+                    auto invIdxP = reinterpret_cast<__ubuf__ uint32_t *>(ubInvIdx.GetPhyAddr());
+                    auto expG = reinterpret_cast<__ubuf__ float *>(ub_temp6.GetPhyAddr());
+                    auto expD = reinterpret_cast<__ubuf__ float *>(ub_temp6[1024].GetPhyAddr());
                     auto ubQGExpH = reinterpret_cast<__ubuf__ half *>(ub_temp_half_2.GetPhyAddr());
                     auto ubKDecH = reinterpret_cast<__ubuf__ half *>(ub_temp_half_3.GetPhyAddr());
                     __VEC_SCOPE__ {
                         auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
                         static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
                                                                Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-                        Reg::RegTensor<float> gt, dt, q0, q1, k0, k1;
-                        Reg::RegTensor<half> hq0, hq1, hk0, hk1;
-                        for (uint16_t t = 0; t < 64; ++t) {
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(gt, ubGExp + t);
-                            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(dt, ubDecLast + t);
-                            Reg::DataCopy(q0, ubQ + t * 128);
-                            Reg::DataCopy(q1, ubQ + t * 128 + 64);
-                            Reg::Mul(q0, q0, gt, all);
-                            Reg::Mul(q1, q1, gt, all);
-                            Reg::Cast<half, float, f2h>(hq0, q0, all);
-                            Reg::Cast<half, float, f2h>(hq1, q1, all);
-                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubQGExpH + t * 128, hq0, all);
-                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubQGExpH + t * 128 + 64, hq1, all);
-                            Reg::DataCopy(k0, ubK + t * 128);
-                            Reg::DataCopy(k1, ubK + t * 128 + 64);
-                            Reg::Mul(k0, k0, dt, all);
-                            Reg::Mul(k1, k1, dt, all);
-                            Reg::Cast<half, float, f2h>(hk0, k0, all);
-                            Reg::Cast<half, float, f2h>(hk1, k1, all);
-                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubKDecH + t * 128, hk0, all);
-                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubKDecH + t * 128 + 64, hk1, all);
+                        Reg::RegTensor<uint32_t> bIdx;
+                        Reg::LoadAlign(bIdx, invIdxP);
+                        #pragma clang loop unroll(disable)
+                        for (uint16_t t4 = 0; t4 < 16; ++t4) {
+                            Reg::RegTensor<float> gt, dt;
+                            Reg::Gather(gt, ubGExp + t4 * 4u, bIdx, all);
+                            Reg::Gather(dt, ubDecLast + t4 * 4u, bIdx, all);
+                            Reg::DataCopy(expG + t4 * 64u, gt, all);
+                            Reg::DataCopy(expD + t4 * 64u, dt, all);
+                        }
+                        Reg::LocalMemBar<Reg::MemType::VEC_STORE, Reg::MemType::VEC_LOAD>();
+                        #pragma clang loop unroll(disable)
+                        for (uint16_t s = 0; s < 8; ++s) {
+                            const uint32_t sOff = static_cast<uint32_t>(s) * 1024u;
+                            __ubuf__ float* qCur = ubQ + sOff;
+                            __ubuf__ float* kCur = ubK + sOff;
+                            __ubuf__ half* qhCur = ubQGExpH + sOff;
+                            __ubuf__ half* khCur = ubKDecH + sOff;
+                            __ubuf__ float* gCur = expG;
+                            __ubuf__ float* dCur = expD;
+                            #pragma clang loop unroll(disable)
+                            for (uint16_t off = 0; off < 1024; off += 128) {
+                                Reg::RegTensor<float> gt0, gt1, dt0, dt1, q0, q1, k0, k1;
+                                Reg::RegTensor<half> hq0, hq1, hk0, hk1;
+                                Reg::DataCopy(gt0, gCur);       Reg::DataCopy(gt1, gCur + 64);
+                                Reg::DataCopy(dt0, dCur);       Reg::DataCopy(dt1, dCur + 64);
+                                Reg::DataCopy(q0, qCur);        Reg::DataCopy(q1, qCur + 64);
+                                Reg::DataCopy(k0, kCur);        Reg::DataCopy(k1, kCur + 64);
+                                Reg::Mul(q0, q0, gt0, all);     Reg::Mul(q1, q1, gt1, all);
+                                Reg::Mul(k0, k0, dt0, all);     Reg::Mul(k1, k1, dt1, all);
+                                Reg::Cast<half, float, f2h>(hq0, q0, all);
+                                Reg::Cast<half, float, f2h>(hq1, q1, all);
+                                Reg::Cast<half, float, f2h>(hk0, k0, all);
+                                Reg::Cast<half, float, f2h>(hk1, k1, all);
+                                Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(qhCur, hq0, all);
+                                Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(qhCur + 64, hq1, all);
+                                Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(khCur, hk0, all);
+                                Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(khCur + 64, hk1, all);
+                                gCur += 128; dCur += 128; qCur += 128; kCur += 128; qhCur += 128; khCur += 128;
+                            }
                         }
                     }
                 }
                 SetFlag<HardEvent::V_MTE1>(0);
                 SetFlag<HardEvent::V_MTE3>(0);
                 WaitFlag<HardEvent::V_MTE3>(0);
-                UB2L1_ND2NZ(l1_qgexp_nz, ub_temp_half_2, 64, 128);
+                DataCopy<half>(l1_qgexp_nz, ub_temp_half_2, 8192);
                 SetFlag<HardEvent::MTE3_MTE1>(2);
-                UB2L1_ND2NZ(l1_kdecay_nz, ub_temp_half_3, 64, 128);
-                SetFlag<HardEvent::MTE3_MTE1>(5);
+                DataCopy<half>(l1_kdecay_nz, ub_temp_half_3, 8192);
+                SetFlag<HardEvent::MTE3_MTE1>(0);
                 SetFlag<HardEvent::MTE3_V>(2);
 
-                // Launch attn_inter on Cube slot 1 as soon as qgexp arrives, while loading vprime & avchunk!
+                // Launch BOTH vprime (slot 0) and attn_inter (slot 1) back-to-back on Cube!
+                WaitFlag<HardEvent::FIX_MTE1>(0);
+                MatMulSlotL1NZ<0>(0, l1_vprime_nz, l1_kcumdecay_nz, curLsNz, 64, 128, 128);
+                SetFlag<HardEvent::FIX_MTE1>(0);
+
                 WaitFlag<HardEvent::MTE3_MTE1>(2);
                 MatMulSlotL1NZ<0>(1, l1_attn_inter_nz, l1_qgexp_nz, curLsNz, 64, 128, 128);
                 SetFlag<HardEvent::FIX_MTE1>(2);
@@ -2975,14 +3129,20 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                     auto avPtr = reinterpret_cast<__ubuf__ half *>(ub_temp_half_1.GetPhyAddr());
                     __VEC_SCOPE__ {
                         auto maskH = Reg::CreateMask<half, Reg::MaskPattern::ALL>();
-                        Reg::RegTensor<half> vsc, vp, av;
+                        Reg::RegTensor<half> vsc, vp0, vp1, av0, av1;
                         Reg::Duplicate(vsc, debug_vscale, maskH);
-                        for (uint16_t off = 0; off < 8192; off += 128) {
-                            Reg::DataCopy(vp, vpPtr + off);
-                            Reg::DataCopy(av, avPtr + off);
-                            Reg::Mul(vp, vp, vsc, maskH);
-                            Reg::Sub(av, av, vp, maskH);
-                            Reg::DataCopy(avPtr + off, av, maskH);
+                        #pragma clang loop unroll(disable)
+                        for (uint16_t off = 0; off < 8192; off += 256) {
+                            Reg::DataCopy(vp0, vpPtr + off);
+                            Reg::DataCopy(vp1, vpPtr + off + 128);
+                            Reg::DataCopy(av0, avPtr + off);
+                            Reg::DataCopy(av1, avPtr + off + 128);
+                            Reg::Mul(vp0, vp0, vsc, maskH);
+                            Reg::Mul(vp1, vp1, vsc, maskH);
+                            Reg::Sub(av0, av0, vp0, maskH);
+                            Reg::Sub(av1, av1, vp1, maskH);
+                            Reg::DataCopy(avPtr + off, av0, maskH);
+                            Reg::DataCopy(avPtr + off + 128, av1, maskH);
                         }
                     }
                 }
@@ -2996,35 +3156,61 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                 MatMulSlotL1NZ<0>(0, l1_attnvnew_nz, l1_attn_nz, l1_vnew_nz, 64, 128, 64);
                 SetFlag<HardEvent::FIX_MTE1>(0);
 
-                WaitFlag<HardEvent::MTE3_MTE1>(5);
+                WaitFlag<HardEvent::MTE3_MTE1>(0);
                 MatMulSlotL1NZ<1>(1, l1_kdvnew_nz, l1_kdecay_nz, l1_vnew_nz, 128, 128, 64);
                 SetFlag<HardEvent::FIX_MTE1>(1);
 
-                // Overlap attn_inter & attnvnew NZ->ND loads + core_attn Vector + StoreAttnHalf with kdvnew Cube!
+                // Linear 1-burst NZ loads for attn_inter & attnvnew (cuts MTE1 4x vs 2x L12UB_NZ2ND!),
+                // compute core_attn in NZ, convert once via UB_NZ2ND into ub_temp_half_2, then StoreAttnHalf!
                 WaitFlag<HardEvent::FIX_MTE1>(2);
-                L12UB_NZ2ND(ub_temp_half_0, l1_attn_inter_nz, 64, 128);
+                DataCopy<half>(ub_temp_half_0, l1_attn_inter_nz, 8192);
                 WaitFlag<HardEvent::FIX_MTE1>(0);
-                L12UB_NZ2ND(ub_temp_half_1, l1_attnvnew_nz, 64, 128);
+                DataCopy<half>(ub_temp_half_1, l1_attnvnew_nz, 8192);
                 SetFlag<HardEvent::MTE1_V>(0);
 
                 WaitFlag<HardEvent::MTE1_V>(0);
                 WaitFlag<HardEvent::MTE3_V>(2);
+                // Fused core_attn + Gather NZ->ND (64x128) in ONE __VEC_SCOPE__ (9x faster than UB_NZ2ND!).
                 {
                     auto aiPtr = reinterpret_cast<__ubuf__ half *>(ub_temp_half_0.GetPhyAddr());
                     auto avnPtr = reinterpret_cast<__ubuf__ half *>(ub_temp_half_1.GetPhyAddr());
-                    auto outPtr = reinterpret_cast<__ubuf__ half *>(ub_temp_half_2.GetPhyAddr());
+                    auto outU32 = reinterpret_cast<__ubuf__ uint32_t *>(ub_temp_half_2.GetPhyAddr());
+                    auto nzU32 = reinterpret_cast<__ubuf__ uint32_t *>(ub_temp_half_0.GetPhyAddr());
+                    auto idxP = reinterpret_cast<__ubuf__ uint32_t *>(ubNz2Nd64.GetPhyAddr());
                     __VEC_SCOPE__ {
                         auto maskH = Reg::CreateMask<half, Reg::MaskPattern::ALL>();
-                        Reg::RegTensor<half> vdiv, vqsc, ai, avn;
+                        auto allU = Reg::CreateMask<uint32_t, Reg::MaskPattern::ALL>();
+                        Reg::RegTensor<half> vdiv, vqsc, ai0, ai1, avn0, avn1;
                         Reg::Duplicate(vdiv, debug_vscale_div, maskH);
                         Reg::Duplicate(vqsc, q_scale_half, maskH);
-                        for (uint16_t off = 0; off < 8192; off += 128) {
-                            Reg::DataCopy(ai, aiPtr + off);
-                            Reg::DataCopy(avn, avnPtr + off);
-                            Reg::Mul(avn, avn, vdiv, maskH);
-                            Reg::Add(ai, ai, avn, maskH);
-                            Reg::Mul(ai, ai, vqsc, maskH);
-                            Reg::DataCopy(outPtr + off, ai, maskH);
+                        #pragma clang loop unroll(disable)
+                        for (uint16_t off = 0; off < 8192; off += 256) {
+                            Reg::DataCopy(ai0, aiPtr + off);
+                            Reg::DataCopy(ai1, aiPtr + off + 128);
+                            Reg::DataCopy(avn0, avnPtr + off);
+                            Reg::DataCopy(avn1, avnPtr + off + 128);
+                            Reg::Mul(avn0, avn0, vdiv, maskH);
+                            Reg::Mul(avn1, avn1, vdiv, maskH);
+                            Reg::Add(ai0, ai0, avn0, maskH);
+                            Reg::Add(ai1, ai1, avn1, maskH);
+                            Reg::Mul(ai0, ai0, vqsc, maskH);
+                            Reg::Mul(ai1, ai1, vqsc, maskH);
+                            Reg::DataCopy(aiPtr + off, ai0, maskH);
+                            Reg::DataCopy(aiPtr + off + 128, ai1, maskH);
+                        }
+                        Reg::LocalMemBar<Reg::MemType::VEC_STORE, Reg::MemType::VEC_LOAD>();
+                        Reg::RegTensor<uint32_t> gIdx, r0, r1;
+                        Reg::LoadAlign(gIdx, idxP);
+                        __ubuf__ uint32_t* sCur = nzU32;
+                        __ubuf__ uint32_t* dCur = outU32;
+                        #pragma clang loop unroll(disable)
+                        for (uint16_t r = 0; r < 64; r += 2) {
+                            Reg::Gather(r0, sCur, gIdx, allU);
+                            Reg::Gather(r1, sCur + 8, gIdx, allU);
+                            Reg::DataCopy(dCur, r0, allU);
+                            Reg::DataCopy(dCur + 64, r1, allU);
+                            sCur += 16;
+                            dCur += 128;
                         }
                     }
                 }
@@ -3035,7 +3221,7 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                 SetFlag<HardEvent::MTE3_MTE1>(6);
                 SetFlag<HardEvent::MTE3_V>(6);
 
-                // Linear 1-burst NZ loads from L1 -> UB (zero L12UB_NZ2ND!).
+                // Linear 1-burst NZ loads from L1 -> UB.
                 WaitFlag<HardEvent::FIX_MTE1>(1);
                 WaitFlag<HardEvent::V_MTE1>(2);
                 DataCopy<half>(ub_temp_half_0, l1_kdvnew_nz, 16384);
@@ -3046,28 +3232,61 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                 }
                 WaitFlag<HardEvent::MTE1_V>(0);
 
+                // 2x-interleaved NZ state update; on final chunk fuse Gather NZ->ND (128x128) right inside
+                // the SAME __VEC_SCOPE__ (9x faster than UB_NZ2ND!) -> ONE contiguous 32 KiB lsGlobal MTE3!
+                const bool doFinalStore = isLastChunk && outputFinalState;
                 {
                     auto ubKd = reinterpret_cast<__ubuf__ half *>(ub_temp_half_0.GetPhyAddr());
                     auto ubLs = reinterpret_cast<__ubuf__ half *>(ub_temp_half_4.GetPhyAddr());
+                    auto ubDst = doFinalStore ? ubKd : ubLs;
                     auto ubGExp = reinterpret_cast<__ubuf__ float *>(ub_temp7[128].GetPhyAddr());
+                    auto nzU32 = reinterpret_cast<__ubuf__ uint32_t *>(ub_temp_half_0.GetPhyAddr());
+                    auto ndU32 = reinterpret_cast<__ubuf__ uint32_t *>(ub_temp_half_4.GetPhyAddr());
+                    auto idxP = reinterpret_cast<__ubuf__ uint32_t *>(ubNz2Nd128.GetPhyAddr());
                     __VEC_SCOPE__ {
                         auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
+                        auto allU = Reg::CreateMask<uint32_t, Reg::MaskPattern::ALL>();
                         static constexpr Reg::CastTrait h2f = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
                                                                Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
                         static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
                                                                Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-                        Reg::RegTensor<float> vgLast, kdF, lsF;
-                        Reg::RegTensor<half> hKd, hLs, hOut;
+                        Reg::RegTensor<float> vgLast, kd0, kd1, ls0, ls1;
+                        Reg::RegTensor<half> hKd0, hKd1, hLs0, hLs1, hOut0, hOut1;
                         Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(vgLast, ubGExp + 63);
-                        for (uint16_t off = 0; off < 16384; off += 64) {
-                            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hKd, ubKd + off);
-                            Reg::Cast<float, half, h2f>(kdF, hKd, all);
-                            Reg::Muls(kdF, kdF, 0.0009765625f, all);
-                            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hLs, ubLs + off);
-                            Reg::Cast<float, half, h2f>(lsF, hLs, all);
-                            Reg::MulDstAdd(lsF, vgLast, kdF, all);
-                            Reg::Cast<half, float, f2h>(hOut, lsF, all);
-                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubLs + off, hOut, all);
+                        #pragma clang loop unroll(disable)
+                        for (uint16_t off = 0; off < 16384; off += 128) {
+                            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hKd0, ubKd + off);
+                            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hKd1, ubKd + off + 64);
+                            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hLs0, ubLs + off);
+                            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hLs1, ubLs + off + 64);
+                            Reg::Cast<float, half, h2f>(kd0, hKd0, all);
+                            Reg::Cast<float, half, h2f>(kd1, hKd1, all);
+                            Reg::Cast<float, half, h2f>(ls0, hLs0, all);
+                            Reg::Cast<float, half, h2f>(ls1, hLs1, all);
+                            Reg::Muls(kd0, kd0, 0.0009765625f, all);
+                            Reg::Muls(kd1, kd1, 0.0009765625f, all);
+                            Reg::MulDstAdd(ls0, vgLast, kd0, all);
+                            Reg::MulDstAdd(ls1, vgLast, kd1, all);
+                            Reg::Cast<half, float, f2h>(hOut0, ls0, all);
+                            Reg::Cast<half, float, f2h>(hOut1, ls1, all);
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubDst + off, hOut0, all);
+                            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ubDst + off + 64, hOut1, all);
+                        }
+                        if (doFinalStore) {
+                            Reg::LocalMemBar<Reg::MemType::VEC_STORE, Reg::MemType::VEC_LOAD>();
+                            Reg::RegTensor<uint32_t> gIdx, r0, r1;
+                            Reg::LoadAlign(gIdx, idxP);
+                            __ubuf__ uint32_t* sCur = nzU32;
+                            __ubuf__ uint32_t* dCur = ndU32;
+                            #pragma clang loop unroll(disable)
+                            for (uint16_t r = 0; r < 128; r += 2) {
+                                Reg::Gather(r0, sCur, gIdx, allU);
+                                Reg::Gather(r1, sCur + 8, gIdx, allU);
+                                Reg::DataCopy(dCur, r0, allU);
+                                Reg::DataCopy(dCur + 64, r1, allU);
+                                sCur += 16;
+                                dCur += 128;
+                            }
                         }
                     }
                 }
@@ -3080,10 +3299,8 @@ __aicore__ inline void ChunkGatedDeltaRuleKernel<GatedDeltaRuleMode::CHUNK>::Pro
                     // Keep updated NZ state resident in L1 for next chunk (zero GM write/read!).
                     DataCopy<half>(curLsNz, ub_temp_half_4, 16384);
                 } else if (outputFinalState) {
-                    // Direct NZ->ND strided MTE3 store from ub_temp_half_4 (overlapped with next head!).
-                    for (uint32_t s = 0; s < 8; ++s) {
-                        DataCopy<half>(lsGlobal[ls_index + 16 * s], ub_temp_half_4[16 * 128 * s], lsStoreParams);
-                    }
+                    // Single contiguous 32 KiB MTE3 store (replaces 8x128 strided 32B stores!).
+                    DataCopy<half>(lsGlobal[ls_index], ub_temp_half_4, 16384);
                 }
                 SetFlag<HardEvent::MTE3_MTE1>(4);
                 SetFlag<HardEvent::MTE3_V>(3);

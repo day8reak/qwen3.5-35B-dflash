@@ -47,6 +47,7 @@ __simd_vf__ inline void FourTapsSiluStep(__ubuf__ float* stateS, __ubuf__ half* 
                                                Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
     static constexpr Reg::CastTrait pack = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
                                             Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    #pragma clang loop unroll(disable)
     for (uint16_t col = 0; col < static_cast<uint16_t>(kTile); col += 64) {
         Reg::RegTensor<float> w0, w1, w2, w3, s0, s1, s2, s3;
         Reg::DataCopy(w0, filter + 0 * kTile + col);
@@ -56,27 +57,78 @@ __simd_vf__ inline void FourTapsSiluStep(__ubuf__ float* stateS, __ubuf__ half* 
         Reg::DataCopy(s0, stateS + 1 * kTile + col);
         Reg::DataCopy(s1, stateS + 2 * kTile + col);
         Reg::DataCopy(s2, stateS + 3 * kTile + col);
-        for (uint16_t t = 0; t < static_cast<uint16_t>(kStepTok); ++t) {
-            Reg::RegTensor<half> hIn, hConv, hOut;
-            Reg::RegTensor<float> acc, denom;
-            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hIn, curHalf + t * kTile + col);
-            Reg::Cast<float, half, promote>(s3, hIn, mask);
-            Reg::Mul(acc, s0, w0, mask);
-            Reg::MulAddDst(acc, s1, w1, mask);
-            Reg::MulAddDst(acc, s2, w2, mask);
-            Reg::MulAddDst(acc, s3, w3, mask);
-            // Match exact FP16 conv rounding boundary before SiLU.
-            Reg::Cast<half, float, pack>(hConv, acc, mask);
-            Reg::Cast<float, half, promote>(acc, hConv, mask);
-            Reg::Muls(denom, acc, -1.0f, mask);
-            Reg::Exp(denom, denom, mask);
-            Reg::Adds(denom, denom, 1.0f, mask);
-            Reg::Div(acc, acc, denom, mask);
-            Reg::Cast<half, float, pack>(hOut, acc, mask);
-            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(output + t * kTile + col, hOut, mask);
-            s0 = s1;
-            s1 = s2;
-            s2 = s3;
+        __ubuf__ half* inCur = curHalf + col;
+        __ubuf__ half* outCur = output + col;
+        #pragma clang loop unroll(disable)
+        for (uint16_t t = 0; t < static_cast<uint16_t>(kStepTok); t += 4) {
+            Reg::RegTensor<half> h0, h1, h2, h3;
+            Reg::RegTensor<float> s4, s5, s6, a0, a1, a2, a3, d0, d1, d2, d3;
+            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h0, inCur + 0 * kTile);
+            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h1, inCur + 1 * kTile);
+            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h2, inCur + 2 * kTile);
+            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h3, inCur + 3 * kTile);
+            inCur += 4 * kTile;
+            Reg::Cast<float, half, promote>(s3, h0, mask);
+            Reg::Cast<float, half, promote>(s4, h1, mask);
+            Reg::Cast<float, half, promote>(s5, h2, mask);
+            Reg::Cast<float, half, promote>(s6, h3, mask);
+
+            Reg::Mul(a0, s0, w0, mask);
+            Reg::Mul(a1, s1, w0, mask);
+            Reg::Mul(a2, s2, w0, mask);
+            Reg::Mul(a3, s3, w0, mask);
+            Reg::MulAddDst(a0, s1, w1, mask);
+            Reg::MulAddDst(a1, s2, w1, mask);
+            Reg::MulAddDst(a2, s3, w1, mask);
+            Reg::MulAddDst(a3, s4, w1, mask);
+            Reg::MulAddDst(a0, s2, w2, mask);
+            Reg::MulAddDst(a1, s3, w2, mask);
+            Reg::MulAddDst(a2, s4, w2, mask);
+            Reg::MulAddDst(a3, s5, w2, mask);
+            Reg::MulAddDst(a0, s3, w3, mask);
+            Reg::MulAddDst(a1, s4, w3, mask);
+            Reg::MulAddDst(a2, s5, w3, mask);
+            Reg::MulAddDst(a3, s6, w3, mask);
+
+            // Match exact FP16 conv rounding boundary before SiLU (4-way interleaved).
+            Reg::Cast<half, float, pack>(h0, a0, mask);
+            Reg::Cast<half, float, pack>(h1, a1, mask);
+            Reg::Cast<half, float, pack>(h2, a2, mask);
+            Reg::Cast<half, float, pack>(h3, a3, mask);
+            Reg::Cast<float, half, promote>(a0, h0, mask);
+            Reg::Cast<float, half, promote>(a1, h1, mask);
+            Reg::Cast<float, half, promote>(a2, h2, mask);
+            Reg::Cast<float, half, promote>(a3, h3, mask);
+
+            Reg::Muls(d0, a0, -1.0f, mask);
+            Reg::Muls(d1, a1, -1.0f, mask);
+            Reg::Muls(d2, a2, -1.0f, mask);
+            Reg::Muls(d3, a3, -1.0f, mask);
+            Reg::Exp(d0, d0, mask);
+            Reg::Exp(d1, d1, mask);
+            Reg::Exp(d2, d2, mask);
+            Reg::Exp(d3, d3, mask);
+            Reg::Adds(d0, d0, 1.0f, mask);
+            Reg::Adds(d1, d1, 1.0f, mask);
+            Reg::Adds(d2, d2, 1.0f, mask);
+            Reg::Adds(d3, d3, 1.0f, mask);
+            Reg::Div(a0, a0, d0, mask);
+            Reg::Div(a1, a1, d1, mask);
+            Reg::Div(a2, a2, d2, mask);
+            Reg::Div(a3, a3, d3, mask);
+
+            Reg::Cast<half, float, pack>(h0, a0, mask);
+            Reg::Cast<half, float, pack>(h1, a1, mask);
+            Reg::Cast<half, float, pack>(h2, a2, mask);
+            Reg::Cast<half, float, pack>(h3, a3, mask);
+            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(outCur + 0 * kTile, h0, mask);
+            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(outCur + 1 * kTile, h1, mask);
+            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(outCur + 2 * kTile, h2, mask);
+            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(outCur + 3 * kTile, h3, mask);
+            outCur += 4 * kTile;
+            s0 = s4;
+            s1 = s5;
+            s2 = s6;
         }
         Reg::DataCopy(stateS + 1 * kTile + col, s0, mask);
         Reg::DataCopy(stateS + 2 * kTile + col, s1, mask);

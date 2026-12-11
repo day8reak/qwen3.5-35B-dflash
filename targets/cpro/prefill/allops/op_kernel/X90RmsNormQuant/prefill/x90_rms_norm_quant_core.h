@@ -30,25 +30,35 @@ __aicore__ inline void RunRmsNormQuant(uint32_t rows,
         sharedGateGM.SetGlobalBuffer(reinterpret_cast<__gm__ half*>(sharedGateOut));
     }
 
-    // UB layout (<= 118 KiB <= 128 KiB):
-    // HasResidualAdd=false (kTileRows=8): hBase(64K) + cBase(32K) + gamma(8K) + gateW(8K) + meta(2.5K) = 114.5K
-    // HasResidualAdd=true  (kTileRows=4): hBase(32K) + aBase(32K) + cBase(16K) + gamma(8K) + gateW(8K) + meta(2.5K) = 98.5K
+    // Split TBufs: dataBuf holds MTE2/MTE3 row buffers, metaBuf holds scalar-read metadata
+    // (sflags, scalePad, scalesAll, gatesAll) so --cce-auto-sync never aliases hiddenOutGM MTE3
+    // with scalar reads (eliminates WAIT_FLAGI.MTE3.S #7 stall on X90AddRmsNormQuantGate).
+    // HasResidualAdd=false (kTileRows=8): dataBuf=112K + metaBuf=11K = 123K <= 128K
+    // HasResidualAdd=true  (kTileRows=4): dataBuf=96K  + metaBuf=19K = 115K <= 128K
+    constexpr uint32_t kMaxTiles = kMaxRows / kTileRows;
+    constexpr uint32_t kDataBytes = (HasResidualAdd ? (4 * kTileElems * 2 + 2 * kTileElems)
+                                                    : (2 * kTileElems * 2 + 2 * kTileElems))
+                                  + 2 * kWidth * sizeof(float);
+    constexpr uint32_t kMetaBytes = (kMaxRows + kMaxRows / 2 + 64 * 4 + kMaxTiles * 64) * sizeof(float);
+    static_assert(kDataBytes + kMetaBytes <= 128 * 1024, "KirinX90 UB capacity 128 KiB");
     TPipe pipe;
-    TBuf<TPosition::VECCALC> buf;
-    pipe.InitBuffer(buf, 118 * 1024);
+    TBuf<TPosition::VECCALC> dataBuf, metaBuf;
+    pipe.InitBuffer(dataBuf, kDataBytes);
+    pipe.InitBuffer(metaBuf, kMetaBytes);
 
-    auto hBase = buf.Get<half>();
+    auto hBase = dataBuf.Get<half>();
     auto aBase = hBase[2 * kTileElems];
     auto cBase = (HasResidualAdd ? aBase[2 * kTileElems] : hBase[2 * kTileElems]).template ReinterpretCast<int8_t>();
     auto gamma = cBase[2 * kTileElems].template ReinterpretCast<float>();
     auto gateW = gamma[kWidth];
-    auto scalesAll = gateW[kWidth];
+
+    auto scalesAll = metaBuf.Get<float>();
     auto gatesAll = scalesAll[kMaxRows].template ReinterpretCast<half>();
     auto maxima = scalesAll[kMaxRows + kMaxRows / 2];
     auto half63 = maxima[64];
     auto invbuf = half63[64];
     auto selector = invbuf[64].template ReinterpretCast<uint32_t>();
-    auto scaleTmp = selector[64].template ReinterpretCast<float>();
+    auto scalesPad = selector[64].template ReinterpretCast<float>();
 
     // Load delta (and gate_weight if HasGate) once into UB.
     DataCopy(hBase[0], deltaGM, kWidth);
@@ -81,7 +91,7 @@ __aicore__ inline void RunRmsNormQuant(uint32_t rows,
     auto cut = (__ubuf__ float*)half63.GetPhyAddr();
     auto ip = (__ubuf__ float*)invbuf.GetPhyAddr();
     auto sflags = (__ubuf__ uint32_t*)selector.GetPhyAddr();
-    auto scaleTmpP = (__ubuf__ uint32_t*)scaleTmp.GetPhyAddr();
+    auto scalesPadP = (__ubuf__ uint32_t*)scalesPad.GetPhyAddr();
 
     {
         WaitFlag<HardEvent::V_MTE2>(0);
@@ -138,28 +148,45 @@ __aicore__ inline void RunRmsNormQuant(uint32_t rows,
                 Reg::Duplicate(clamp20, 20.0f, all);
             }
 
+            #pragma clang loop unroll(disable)
             for (uint16_t r = 0; r < static_cast<uint16_t>(kTileRows); ++r) {
                 const uint32_t offset = r * kWidth;
-                Reg::RegTensor<float> part, val, sum, scale;
-                Reg::RegTensor<half> hv;
+                Reg::RegTensor<float> part, val0, val1, sum, scale;
+                Reg::RegTensor<half> hv0, hv1;
                 Reg::Duplicate(part, 0.0f, all);
-                for (uint16_t col = 0; col < static_cast<uint16_t>(kWidth); col += 64) {
+                __ubuf__ half* xpCur = xp + offset;
+                __ubuf__ half* apCur = ap + offset;
+                #pragma clang loop unroll(disable)
+                for (uint16_t col = 0; col < static_cast<uint16_t>(kWidth); col += 128) {
                     if constexpr (HasResidualAdd) {
-                        Reg::RegTensor<half> ha, hsum;
-                        Reg::RegTensor<float> va;
-                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, xp + offset + col);
-                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(ha, ap + offset + col);
-                        Reg::Cast<float, half, h2f>(val, hv, all);
-                        Reg::Cast<float, half, h2f>(va, ha, all);
-                        Reg::Add(val, val, va, all);
-                        Reg::Cast<half, float, f2h>(hsum, val, all);
-                        Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(ap + offset + col, hsum, all);
-                        Reg::Cast<float, half, h2f>(val, hsum, all);
+                        Reg::RegTensor<half> ha0, ha1, hs0, hs1;
+                        Reg::RegTensor<float> va0, va1;
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv0, xpCur);
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv1, xpCur + 64);
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(ha0, apCur);
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(ha1, apCur + 64);
+                        Reg::Cast<float, half, h2f>(val0, hv0, all);
+                        Reg::Cast<float, half, h2f>(val1, hv1, all);
+                        Reg::Cast<float, half, h2f>(va0, ha0, all);
+                        Reg::Cast<float, half, h2f>(va1, ha1, all);
+                        Reg::Add(val0, val0, va0, all);
+                        Reg::Add(val1, val1, va1, all);
+                        Reg::Cast<half, float, f2h>(hs0, val0, all);
+                        Reg::Cast<half, float, f2h>(hs1, val1, all);
+                        Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(apCur, hs0, all);
+                        Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(apCur + 64, hs1, all);
+                        Reg::Cast<float, half, h2f>(val0, hs0, all);
+                        Reg::Cast<float, half, h2f>(val1, hs1, all);
                     } else {
-                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, xp + offset + col);
-                        Reg::Cast<float, half, h2f>(val, hv, all);
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv0, xpCur);
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv1, xpCur + 64);
+                        Reg::Cast<float, half, h2f>(val0, hv0, all);
+                        Reg::Cast<float, half, h2f>(val1, hv1, all);
                     }
-                    Reg::MulAddDst(part, val, val, all);
+                    xpCur += 128;
+                    apCur += 128;
+                    Reg::MulAddDst(part, val0, val0, all);
+                    Reg::MulAddDst(part, val1, val1, all);
                 }
                 if constexpr (HasResidualAdd) {
                     Reg::LocalMemBar<Reg::MemType::VEC_STORE, Reg::MemType::VEC_LOAD>();
@@ -178,27 +205,49 @@ __aicore__ inline void RunRmsNormQuant(uint32_t rows,
                     Reg::Duplicate(dotSum, 0.0f, all);
                 }
 
-                for (uint16_t col = 0; col < static_cast<uint16_t>(kWidth); col += 64) {
-                    Reg::RegTensor<float> g;
+                xpCur = xp + offset;
+                apCur = ap + offset;
+                __ubuf__ float* gCur = gammaPtr;
+                __ubuf__ float* gwCur = gateWPtr;
+                #pragma clang loop unroll(disable)
+                for (uint16_t col = 0; col < static_cast<uint16_t>(kWidth); col += 128) {
+                    Reg::RegTensor<float> g0, g1;
                     if constexpr (HasResidualAdd) {
-                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, ap + offset + col);
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv0, apCur);
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv1, apCur + 64);
                     } else {
-                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, xp + offset + col);
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv0, xpCur);
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv1, xpCur + 64);
                     }
-                    Reg::Cast<float, half, h2f>(val, hv, all);
-                    Reg::LoadAlign(g, gammaPtr + col);
-                    Reg::Mul(val, val, scale, all);
-                    Reg::Mul(val, val, g, all);
-                    Reg::Cast<half, float, f2h>(hv, val, all);
-                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(xp + offset + col, hv, all);
-                    Reg::And(mag16, (Reg::RegTensor<uint16_t>&)hv, mask7fff, allH);
+                    Reg::LoadAlign(g0, gCur);
+                    Reg::LoadAlign(g1, gCur + 64);
+                    Reg::Cast<float, half, h2f>(val0, hv0, all);
+                    Reg::Cast<float, half, h2f>(val1, hv1, all);
+                    Reg::Mul(val0, val0, scale, all);
+                    Reg::Mul(val1, val1, scale, all);
+                    Reg::Mul(val0, val0, g0, all);
+                    Reg::Mul(val1, val1, g1, all);
+                    Reg::Cast<half, float, f2h>(hv0, val0, all);
+                    Reg::Cast<half, float, f2h>(hv1, val1, all);
+                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(xpCur, hv0, all);
+                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(xpCur + 64, hv1, all);
+                    Reg::And(mag16, (Reg::RegTensor<uint16_t>&)hv0, mask7fff, allH);
+                    Reg::Max(largest16, largest16, mag16, allH);
+                    Reg::And(mag16, (Reg::RegTensor<uint16_t>&)hv1, mask7fff, allH);
                     Reg::Max(largest16, largest16, mag16, allH);
                     if constexpr (HasGate) {
-                        Reg::RegTensor<float> nf, gw;
-                        Reg::Cast<float, half, h2f>(nf, hv, all);
-                        Reg::LoadAlign(gw, gateWPtr + col);
-                        Reg::MulAddDst(dotSum, nf, gw, all);
+                        Reg::RegTensor<float> nf0, nf1, gw0, gw1;
+                        Reg::LoadAlign(gw0, gwCur);
+                        Reg::LoadAlign(gw1, gwCur + 64);
+                        Reg::Cast<float, half, h2f>(nf0, hv0, all);
+                        Reg::Cast<float, half, h2f>(nf1, hv1, all);
+                        Reg::MulAddDst(dotSum, nf0, gw0, all);
+                        Reg::MulAddDst(dotSum, nf1, gw1, all);
+                        gwCur += 128;
                     }
+                    xpCur += 128;
+                    apCur += 128;
+                    gCur += 128;
                 }
                 Reg::ReduceMax(red16, largest16, allH);
                 Reg::DataCopy<uint16_t, Reg::StoreDist::DIST_FIRST_ELEMENT_B16>((__ubuf__ uint16_t*)hmp + r, red16, allH);
@@ -231,13 +280,9 @@ __aicore__ inline void RunRmsNormQuant(uint32_t rows,
         }
         PipeBarrier<PIPE_V>();
 
-        // Pass 2 & Pass 3: Exact DynamicQuant scales + INT8 codes.
-        X90DynQuant::ComputeExactScales(kTileRows, hmp, mp, scaleTmpP, cut, ip, sflags);
-        SetFlag<HardEvent::V_S>(0);
-        WaitFlag<HardEvent::V_S>(0);
-        for (uint32_t r = 0; r < kTileRows; ++r) {
-            scalesAll.SetValue(t * kTileRows + r, scaleTmp.GetValue(r));
-        }
+        // Pass 2 & Pass 3: Exact DynamicQuant scales + INT8 codes (scales stored to scalesPad[t*64],
+        // compacted once after tile loop to eliminate per-tile V->S stalls!).
+        X90DynQuant::ComputeExactScales(kTileRows, hmp, mp, scalesPadP + t * 64, cut, ip, sflags);
         PipeBarrier<PIPE_V>();
         X90DynQuant::QuantizeRowsExact<static_cast<uint16_t>(kTileRows), static_cast<uint16_t>(kWidth)>(
             xp, op, mp, cut, ip, sflags);
@@ -256,6 +301,13 @@ __aicore__ inline void RunRmsNormQuant(uint32_t rows,
     if constexpr (HasResidualAdd) {
         WaitFlag<HardEvent::MTE3_MTE2>(2);
         WaitFlag<HardEvent::MTE3_MTE2>(3);
+    }
+    SetFlag<HardEvent::V_S>(0);
+    WaitFlag<HardEvent::V_S>(0);
+    for (uint32_t t = 0; t < numTiles; ++t) {
+        for (uint32_t r = 0; r < kTileRows; ++r) {
+            scalesAll.SetValue(t * kTileRows + r, scalesPad.GetValue(t * 64 + r));
+        }
     }
     SetFlag<HardEvent::S_MTE3>(0);
     WaitFlag<HardEvent::S_MTE3>(0);

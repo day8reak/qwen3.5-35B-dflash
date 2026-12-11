@@ -365,10 +365,17 @@ class Qwen3_5MoeForCausalLMCproWrapper(nn.Module):
                 break
 
         kv_caches_out = []
-        for idx, decoder_layer in enumerate(self.model.model.layers):
-            if idx >= len(past_key_values):
-                break
+        num_active = min(len(self.model.model.layers), len(past_key_values))
+        next_attn_prepared = None
+        for idx in range(num_active):
+            decoder_layer = self.model.model.layers[idx]
             past_key_value = past_key_values[idx]
+            next_layer = self.model.model.layers[idx + 1] if idx + 1 < num_active else None
+            next_norm_weight = (
+                next_layer.input_layernorm.weight
+                if next_layer is not None and next_layer.can_use_prepared_input()
+                else None
+            )
 
             layer_outputs = decoder_layer(
                 hidden_states,
@@ -386,10 +393,13 @@ class Qwen3_5MoeForCausalLMCproWrapper(nn.Module):
                 effective_length=effective_length,
                 position_embeddings=shared_rotary,
                 cache_addr=shared_cache_addr,
+                attn_prepared=next_attn_prepared,
+                next_input_layernorm_weight=next_norm_weight,
             )
 
             hidden_states = layer_outputs[0]
             present_key_value = layer_outputs[1]
+            next_attn_prepared = layer_outputs[2] if len(layer_outputs) > 2 else None
 
             if use_cache:
                 if isinstance(present_key_value, tuple):
@@ -398,7 +408,12 @@ class Qwen3_5MoeForCausalLMCproWrapper(nn.Module):
         bsz, q_len, hidden_state_len = hidden_states.size()
         hidden_states = hidden_states.to(torch.float32)
         if output_pos is not None:
-            hidden_states = torch.index_select(hidden_states, 1, output_pos.reshape(-1).int()) if isinstance(output_pos, torch.Tensor) else hidden_states[:, output_pos, :]
+            if isinstance(output_pos, torch.Tensor):
+                hidden_states = torch.index_select(
+                    hidden_states.squeeze(0), 0, output_pos.reshape(-1).int()
+                ).unsqueeze(0)
+            else:
+                hidden_states = hidden_states[:, output_pos, :]
 
         hidden_states = hidden_states.view(-1, hidden_state_len)
         hidden_states = self.model.model.norm(hidden_states)

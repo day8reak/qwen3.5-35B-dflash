@@ -3,11 +3,21 @@
 
 def check_expert_residual(graph, layer_count):
     nodes = {node.name: node for node in graph.op}
-    epilogues = [node for node in graph.op if node.type == "X90ExpertSumGatedResidual"]
-    if len(epilogues) != layer_count or any(n.type in {"X90WeightedExpertSum", "X90ExpertSumResidual", "X90SharedGateDot"} for n in graph.op):
-        raise ValueError(f"Expected one fused X90ExpertSumGatedResidual in each of {layer_count} layers")
+    fused_next_rms = [node for node in graph.op if node.type == "X90ExpertSumGatedResidualRmsQuant"]
+    final_epilogue = [node for node in graph.op if node.type == "X90ExpertSumGatedResidual"]
+    epilogues = fused_next_rms + final_epilogue
+    if (len(fused_next_rms) != layer_count - 1
+            or len(final_epilogue) != 1
+            or any(n.type in {"X90WeightedExpertSum", "X90ExpertSumResidual", "X90SharedGateDot"} for n in graph.op)):
+        raise ValueError(
+            f"Expected {layer_count - 1} X90ExpertSumGatedResidualRmsQuant and 1 final "
+            f"X90ExpertSumGatedResidual across {layer_count} layers, found "
+            f"{len(fused_next_rms)} and {len(final_epilogue)}"
+        )
 
-    for op_type in ("X90RmsNormQuant", "X90AddRmsNormQuantGate", "X90MoeInputProjections"):
+    if sum(node.type == "X90RmsNormQuant" for node in graph.op) != 1:
+        raise ValueError("Expected exactly 1 standalone X90RmsNormQuant node (layer 0)")
+    for op_type in ("X90AddRmsNormQuantGate", "X90MoeInputProjections"):
         found = sum(node.type == op_type for node in graph.op)
         if found != layer_count:
             raise ValueError(f"Expected {layer_count} {op_type} nodes, found {found}")
@@ -26,11 +36,14 @@ def check_expert_residual(graph, layer_count):
 
     visited = set()
     for node in epilogues:
-        if [t.dtype for t in node.input_desc] != [2, 7, 2, 2, 2, 2]:
+        is_fused_rms = node.type == "X90ExpertSumGatedResidualRmsQuant"
+        expected_dtypes = [2, 7, 2, 2, 2, 2, 2] if is_fused_rms else [2, 7, 2, 2, 2, 2]
+        if [t.dtype for t in node.input_desc] != expected_dtypes:
             raise ValueError(f"Expert reduction {node.name} has unexpected operand types: {[t.dtype for t in node.input_desc]}")
-        expanded, mapping, scores, shared, shared_gate, residual = [
-            producer(edge) for edge in node.input if edge and not edge.endswith(":-1")
-        ]
+        inputs = [producer(edge) for edge in node.input if edge and not edge.endswith(":-1")]
+        expanded, mapping, scores, shared, shared_gate, residual = inputs[:6]
+        if is_fused_rms and inputs[6][0].type not in {"FileConstant", "Const"}:
+            raise ValueError(f"Unexpected next-layer RMSNorm weight producer at {node.name}: {inputs[6]}")
         dispatch, map_port = mapping
         # Prepared-token routing emits the expanded-to-original row mapping on port 1.
         expert_id_port = {"MoeInitRoutingV3": 1, "X90RouteQuantizedRows": 2}.get(dispatch.type)

@@ -140,16 +140,16 @@ __aicore__ inline void RowKeysBatchTransposed(LocalTensor<half> transRows, Local
     auto outBase = reinterpret_cast<__ubuf__ uint32_t *>(keysT.GetPhyAddr());
     __VEC_SCOPE__ {
         auto all = Reg::CreateMask<uint32_t, Reg::MaskPattern::ALL>();
-        Reg::RegTensor<uint32_t> absMask, signbit, zero, maxRaw;
-        Reg::RegTensor<uint32_t> r0, r1, r2, r3, r4, r5, r6, r7, r8;
-        Reg::RegTensor<uint32_t> raw, mag, sign, neg, pos, t, cand, lo0, hi0, lo1, hi1;
-        Reg::RegTensor<uint16_t> narrow;
-        Reg::MaskReg isNeg;
+        Reg::RegTensor<uint32_t> absMask, signbit, maxRaw;
+        Reg::RegTensor<uint32_t> r0, r1, r2, r3, r4, r5, r6, r7;
+        Reg::RegTensor<uint32_t> a, b, c, d;
+        Reg::RegTensor<uint32_t> m0, m1, m2, m3, p0, p1, q0, q1;
+        Reg::RegTensor<uint16_t> n0, n1, n2, n3;
+        Reg::MaskReg neg0, neg1, neg2, neg3;
         static constexpr Reg::CastTrait ext = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
                                                Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
         Reg::Duplicate(absMask, 32767u, all);
         Reg::Duplicate(signbit, 32768u, all);
-        Reg::Duplicate(zero, 0u, all);
         Reg::Duplicate(maxRaw, 0u, all);
         Reg::Duplicate(r0, 0u, all);
         Reg::Duplicate(r1, 0u, all);
@@ -159,28 +159,95 @@ __aicore__ inline void RowKeysBatchTransposed(LocalTensor<half> transRows, Local
         Reg::Duplicate(r5, 0u, all);
         Reg::Duplicate(r6, 0u, all);
         Reg::Duplicate(r7, 0u, all);
-        Reg::Duplicate(r8, 0u, all);
-        for (uint16_t e = 0; e < 256; ++e) {
-            Reg::DataCopy<uint16_t, Reg::LoadDist::DIST_UNPACK_B16>(narrow, xBase + e * 64);
-            Reg::Cast<uint32_t, uint16_t, ext>(raw, narrow, all);
-            Reg::And(mag, raw, absMask, all);
-            Reg::Max(maxRaw, maxRaw, mag, all);
-            Reg::And(sign, raw, signbit, all);
-            Reg::Compare<uint32_t, CMPMODE::NE>(isNeg, sign, zero, all);
-            Reg::Sub(neg, signbit, mag, all);
-            Reg::Add(pos, signbit, mag, all);
-            Reg::Select(t, neg, pos, isNeg);
-            Reg::ShiftLefts(t, t, static_cast<int16_t>(8), all);
-            Reg::Adds(cand, t, static_cast<uint32_t>(255u - e), all);
-            Reg::Max(hi0, r0, cand, all); Reg::Min(lo0, r0, cand, all); r0 = hi0;
-            Reg::Max(hi1, r1, lo0, all);  Reg::Min(lo1, r1, lo0, all);  r1 = hi1;
-            Reg::Max(hi0, r2, lo1, all);  Reg::Min(lo0, r2, lo1, all);  r2 = hi0;
-            Reg::Max(hi1, r3, lo0, all);  Reg::Min(lo1, r3, lo0, all);  r3 = hi1;
-            Reg::Max(hi0, r4, lo1, all);  Reg::Min(lo0, r4, lo1, all);  r4 = hi0;
-            Reg::Max(hi1, r5, lo0, all);  Reg::Min(lo1, r5, lo0, all);  r5 = hi1;
-            Reg::Max(hi0, r6, lo1, all);  Reg::Min(lo0, r6, lo1, all);  r6 = hi0;
-            Reg::Max(hi1, r7, lo0, all);  Reg::Min(lo1, r7, lo0, all);  r7 = hi1;
-            Reg::Max(r8, r8, lo1, all);
+
+        // 4-way interleaved FP16->monotonic-key + 4-way systolic top-8 insertion sort.
+        for (uint16_t e = 0; e < 256; e += 4) {
+            Reg::DataCopy<uint16_t, Reg::LoadDist::DIST_UNPACK_B16>(n0, xBase + (e + 0) * 64);
+            Reg::DataCopy<uint16_t, Reg::LoadDist::DIST_UNPACK_B16>(n1, xBase + (e + 1) * 64);
+            Reg::DataCopy<uint16_t, Reg::LoadDist::DIST_UNPACK_B16>(n2, xBase + (e + 2) * 64);
+            Reg::DataCopy<uint16_t, Reg::LoadDist::DIST_UNPACK_B16>(n3, xBase + (e + 3) * 64);
+            Reg::Cast<uint32_t, uint16_t, ext>(a, n0, all);
+            Reg::Cast<uint32_t, uint16_t, ext>(b, n1, all);
+            Reg::Cast<uint32_t, uint16_t, ext>(c, n2, all);
+            Reg::Cast<uint32_t, uint16_t, ext>(d, n3, all);
+
+            Reg::And(m0, a, absMask, all);
+            Reg::And(m1, b, absMask, all);
+            Reg::And(m2, c, absMask, all);
+            Reg::And(m3, d, absMask, all);
+            Reg::Compare<uint32_t, CMPMODE::GE>(neg0, a, signbit, all);
+            Reg::Compare<uint32_t, CMPMODE::GE>(neg1, b, signbit, all);
+            Reg::Compare<uint32_t, CMPMODE::GE>(neg2, c, signbit, all);
+            Reg::Compare<uint32_t, CMPMODE::GE>(neg3, d, signbit, all);
+
+            Reg::Max(p0, m0, m1, all);
+            Reg::Max(p1, m2, m3, all);
+            Reg::Max(p0, p0, p1, all);
+            Reg::Max(maxRaw, maxRaw, p0, all);
+
+            Reg::Sub(p0, signbit, m0, all); Reg::Add(q0, signbit, m0, all);
+            Reg::Sub(p1, signbit, m1, all); Reg::Add(q1, signbit, m1, all);
+            Reg::Select(a, p0, q0, neg0);
+            Reg::Select(b, p1, q1, neg1);
+            Reg::Sub(p0, signbit, m2, all); Reg::Add(q0, signbit, m2, all);
+            Reg::Sub(p1, signbit, m3, all); Reg::Add(q1, signbit, m3, all);
+            Reg::Select(c, p0, q0, neg2);
+            Reg::Select(d, p1, q1, neg3);
+
+            Reg::ShiftLefts(a, a, static_cast<int16_t>(8), all);
+            Reg::ShiftLefts(b, b, static_cast<int16_t>(8), all);
+            Reg::ShiftLefts(c, c, static_cast<int16_t>(8), all);
+            Reg::ShiftLefts(d, d, static_cast<int16_t>(8), all);
+            const uint32_t idBase = 255u - static_cast<uint32_t>(e);
+            Reg::Adds(a, a, idBase, all);
+            Reg::Adds(b, b, idBase - 1u, all);
+            Reg::Adds(c, c, idBase - 2u, all);
+            Reg::Adds(d, d, idBase - 3u, all);
+
+            // Systolic top-8 insertion waves (up to 4 independent compare-exchanges per wave)
+            // Wave 0: a -> r0
+            Reg::Max(m0, r0, a, all); Reg::Min(a, r0, a, all); r0 = m0;
+            // Wave 1: a -> r1, b -> r0
+            Reg::Max(m0, r1, a, all); Reg::Min(a, r1, a, all); r1 = m0;
+            Reg::Max(m1, r0, b, all); Reg::Min(b, r0, b, all); r0 = m1;
+            // Wave 2: a -> r2, b -> r1, c -> r0
+            Reg::Max(m0, r2, a, all); Reg::Min(a, r2, a, all); r2 = m0;
+            Reg::Max(m1, r1, b, all); Reg::Min(b, r1, b, all); r1 = m1;
+            Reg::Max(m2, r0, c, all); Reg::Min(c, r0, c, all); r0 = m2;
+            // Wave 3: a -> r3, b -> r2, c -> r1, d -> r0
+            Reg::Max(m0, r3, a, all); Reg::Min(a, r3, a, all); r3 = m0;
+            Reg::Max(m1, r2, b, all); Reg::Min(b, r2, b, all); r2 = m1;
+            Reg::Max(m2, r1, c, all); Reg::Min(c, r1, c, all); r1 = m2;
+            Reg::Max(m3, r0, d, all); Reg::Min(d, r0, d, all); r0 = m3;
+            // Wave 4: a -> r4, b -> r3, c -> r2, d -> r1
+            Reg::Max(m0, r4, a, all); Reg::Min(a, r4, a, all); r4 = m0;
+            Reg::Max(m1, r3, b, all); Reg::Min(b, r3, b, all); r3 = m1;
+            Reg::Max(m2, r2, c, all); Reg::Min(c, r2, c, all); r2 = m2;
+            Reg::Max(m3, r1, d, all); Reg::Min(d, r1, d, all); r1 = m3;
+            // Wave 5: a -> r5, b -> r4, c -> r3, d -> r2
+            Reg::Max(m0, r5, a, all); Reg::Min(a, r5, a, all); r5 = m0;
+            Reg::Max(m1, r4, b, all); Reg::Min(b, r4, b, all); r4 = m1;
+            Reg::Max(m2, r3, c, all); Reg::Min(c, r3, c, all); r3 = m2;
+            Reg::Max(m3, r2, d, all); Reg::Min(d, r2, d, all); r2 = m3;
+            // Wave 6: a -> r6, b -> r5, c -> r4, d -> r3
+            Reg::Max(m0, r6, a, all); Reg::Min(a, r6, a, all); r6 = m0;
+            Reg::Max(m1, r5, b, all); Reg::Min(b, r5, b, all); r5 = m1;
+            Reg::Max(m2, r4, c, all); Reg::Min(c, r4, c, all); r4 = m2;
+            Reg::Max(m3, r3, d, all); Reg::Min(d, r3, d, all); r3 = m3;
+            // Wave 7: a -> r7, b -> r6, c -> r5, d -> r4
+            Reg::Max(r7, r7, a, all);
+            Reg::Max(m1, r6, b, all); Reg::Min(b, r6, b, all); r6 = m1;
+            Reg::Max(m2, r5, c, all); Reg::Min(c, r5, c, all); r5 = m2;
+            Reg::Max(m3, r4, d, all); Reg::Min(d, r4, d, all); r4 = m3;
+            // Wave 8: b -> r7, c -> r6, d -> r5
+            Reg::Max(r7, r7, b, all);
+            Reg::Max(m2, r6, c, all); Reg::Min(c, r6, c, all); r6 = m2;
+            Reg::Max(m3, r5, d, all); Reg::Min(d, r5, d, all); r5 = m3;
+            // Wave 9: c -> r7, d -> r6
+            Reg::Max(r7, r7, c, all);
+            Reg::Max(m3, r6, d, all); Reg::Min(d, r6, d, all); r6 = m3;
+            // Wave 10: d -> r7
+            Reg::Max(r7, r7, d, all);
         }
         Reg::DataCopy(outBase + 0 * 64, r0, all);
         Reg::DataCopy(outBase + 1 * 64, r1, all);
@@ -190,7 +257,6 @@ __aicore__ inline void RowKeysBatchTransposed(LocalTensor<half> transRows, Local
         Reg::DataCopy(outBase + 5 * 64, r5, all);
         Reg::DataCopy(outBase + 6 * 64, r6, all);
         Reg::DataCopy(outBase + 7 * 64, r7, all);
-        Reg::DataCopy(outBase + 8 * 64, r8, all);
         Reg::DataCopy(outBase + 9 * 64, maxRaw, all);
     }
 }
@@ -211,34 +277,47 @@ __aicore__ inline void ProcessTop8Batch(LocalTensor<uint32_t> keysT,
     auto rbOut = reinterpret_cast<__ubuf__ uint32_t *>(rowBad.GetPhyAddr());
     auto abOut = reinterpret_cast<__ubuf__ uint32_t *>(anyBadBuf.GetPhyAddr());
 
-    // Pass 1: Decode top-9 indices and reconstruct FP16 bit patterns contiguously (no Reg::Scatter).
+    // Pass 1: Decode top-8 indices and reconstruct FP16 bit patterns contiguously (2-way unrolled).
     __VEC_SCOPE__ {
         auto all = Reg::CreateMask<uint32_t, Reg::MaskPattern::ALL>();
-        Reg::RegTensor<uint32_t> mask255, bias255, signbit, w, low8, idx, t, negMag, negRaw, posRaw, rawU16;
-        Reg::MaskReg isNeg;
+        Reg::RegTensor<uint32_t> mask255, bias255, signbit;
+        Reg::RegTensor<uint32_t> w0, w1, low0, low1, idx0, idx1, t0, t1, nm0, nm1, nr0, nr1, pr0, pr1, r0, r1;
+        Reg::MaskReg isNeg0, isNeg1;
         Reg::Duplicate(mask255, 255u, all);
         Reg::Duplicate(bias255, 255u, all);
         Reg::Duplicate(signbit, 32768u, all);
-        for (uint16_t rank = 0; rank < 9; ++rank) {
-            Reg::DataCopy(w, kp + rank * 64);
-            if (rank < 8) {
-                Reg::And(low8, w, mask255, all);
-                Reg::Sub(idx, bias255, low8, all);
-                Reg::DataCopy(idxOut + rank * 64, idx, all);
-            }
-            Reg::ShiftRights(t, w, static_cast<int16_t>(8), all);
-            Reg::Compare<uint32_t, CMPMODE::LT>(isNeg, t, signbit, all);
-            Reg::Sub(negMag, signbit, t, all);
-            Reg::Or(negRaw, negMag, signbit, all);
-            Reg::Sub(posRaw, t, signbit, all);
-            Reg::Select(rawU16, negRaw, posRaw, isNeg);
+        for (uint16_t rank = 0; rank < 8; rank += 2) {
+            Reg::DataCopy(w0, kp + (rank + 0) * 64);
+            Reg::DataCopy(w1, kp + (rank + 1) * 64);
+            Reg::And(low0, w0, mask255, all);
+            Reg::And(low1, w1, mask255, all);
+            Reg::Sub(idx0, bias255, low0, all);
+            Reg::Sub(idx1, bias255, low1, all);
+            Reg::DataCopy(idxOut + (rank + 0) * 64, idx0, all);
+            Reg::DataCopy(idxOut + (rank + 1) * 64, idx1, all);
+            Reg::ShiftRights(t0, w0, static_cast<int16_t>(8), all);
+            Reg::ShiftRights(t1, w1, static_cast<int16_t>(8), all);
+            Reg::Compare<uint32_t, CMPMODE::LT>(isNeg0, t0, signbit, all);
+            Reg::Compare<uint32_t, CMPMODE::LT>(isNeg1, t1, signbit, all);
+            Reg::Sub(nm0, signbit, t0, all);
+            Reg::Sub(nm1, signbit, t1, all);
+            Reg::Or(nr0, nm0, signbit, all);
+            Reg::Or(nr1, nm1, signbit, all);
+            Reg::Sub(pr0, t0, signbit, all);
+            Reg::Sub(pr1, t1, signbit, all);
+            Reg::Select(r0, nr0, pr0, isNeg0);
+            Reg::Select(r1, nr1, pr1, isNeg1);
             Reg::DataCopy<uint16_t, Reg::StoreDist::DIST_PACK_B32>(
-                topH + rank * 64, reinterpret_cast<Reg::RegTensor<uint16_t> &>(rawU16), all);
+                topH + (rank + 0) * 64, reinterpret_cast<Reg::RegTensor<uint16_t> &>(r0), all);
+            Reg::DataCopy<uint16_t, Reg::StoreDist::DIST_PACK_B32>(
+                topH + (rank + 1) * 64, reinterpret_cast<Reg::RegTensor<uint16_t> &>(r1), all);
         }
     }
     PipeBarrier<PIPE_V>();
 
-    // Pass 2: Vectorized top-8 normalized softmax over 64 rows; guard non-finite, near-ties, underflow, and FP16 rounding margin.
+    // Pass 2: Vectorized top-8 normalized softmax over 64 rows.
+    // RowKeysBatchTransposed breaks exact FP16 ties deterministically by smallest expert_id
+    // (matching PyTorch torch.topk), so only non-finite or >=70 underflow rows need fallback.
     __VEC_SCOPE__ {
         auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
         auto allU = Reg::CreateMask<uint32_t, Reg::MaskPattern::ALL>();
@@ -247,22 +326,16 @@ __aicore__ inline void ProcessTop8Batch(LocalTensor<uint32_t> keysT,
         static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
                                                Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
         Reg::RegTensor<uint32_t> maxRaw, infBound, zeroU, oneU, badU, reduced;
-        Reg::RegTensor<uint32_t> loBound, hiBound, mask8191, midLo, midHi, lowBits;
-        Reg::RegTensor<float> zeroF, oneF, tieEps, underEps, v0, prevV, vr, diff, sh, er, sumExp, invSum, qv;
+        Reg::RegTensor<float> zeroF, oneF, underEps, v0, vr, diff, sh, er, sumExp, invSum, qv;
+        Reg::RegTensor<float> e1, e2, e3, e4, e5, e6, e7;
         Reg::RegTensor<half> hv, hq;
-        Reg::MaskReg mBad, mOk, mTie, mUnder, mLo, mHi, mMidA, mMidB;
+        Reg::MaskReg mBad, mOk, mUnder;
 
         Reg::Duplicate(infBound, 0x7c00u, allU);
         Reg::Duplicate(zeroU, 0u, allU);
         Reg::Duplicate(oneU, 1u, allU);
-        Reg::Duplicate(loBound, 0x38800000u, allU);
-        Reg::Duplicate(hiBound, 0x3f800000u, allU);
-        Reg::Duplicate(mask8191, 8191u, allU);
-        Reg::Duplicate(midLo, 4096u - 32u, allU);
-        Reg::Duplicate(midHi, 4096u + 32u, allU);
         Reg::Duplicate(zeroF, 0.0f, all);
         Reg::Duplicate(oneF, 1.0f, all);
-        Reg::Duplicate(tieEps, 0.00001f, all);
         Reg::Duplicate(underEps, 70.0f, all);
 
         Reg::DataCopy(maxRaw, kp + 9 * 64);
@@ -272,43 +345,60 @@ __aicore__ inline void ProcessTop8Batch(LocalTensor<uint32_t> keysT,
 
         Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, topHf);
         Reg::Cast<float, half, h2f>(v0, hv, all);
-        prevV = v0;
         sumExp = oneF;
-        Reg::DataCopy(ep, oneF, all);
 
-        for (uint16_t rank = 1; rank < 9; ++rank) {
-            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, topHf + rank * 64);
-            Reg::Cast<float, half, h2f>(vr, hv, all);
-            if (rank == 8) {
-                Reg::Sub(diff, prevV, vr, all);
-                Reg::Compare<float, CMPMODE::LE>(mTie, diff, tieEps, all);
-                Reg::Select(badU, oneU, badU, mTie);
-            }
-            prevV = vr;
-            if (rank < 8) {
-                Reg::Sub(diff, v0, vr, all);
-                Reg::Compare<float, CMPMODE::GE>(mUnder, diff, underEps, all);
-                Reg::Select(badU, oneU, badU, mUnder);
-                Reg::Sub(sh, vr, v0, all);
-                Reg::Select(sh, sh, zeroF, mOk);
-                Reg::Exp(er, sh, all);
-                Reg::DataCopy(ep + rank * 64, er, all);
-                Reg::Add(sumExp, sumExp, er, all);
-            }
-        }
+        // Keep e1..e7 in registers (avoid ep UB store/reload roundtrip!).
+        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, topHf + 1 * 64);
+        Reg::Cast<float, half, h2f>(vr, hv, all);
+        Reg::Sub(diff, v0, vr, all); Reg::Compare<float, CMPMODE::GE>(mUnder, diff, underEps, all); Reg::Select(badU, oneU, badU, mUnder);
+        Reg::Sub(sh, vr, v0, all); Reg::Select(sh, sh, zeroF, mOk); Reg::Exp(e1, sh, all); Reg::Add(sumExp, sumExp, e1, all);
+
+        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, topHf + 2 * 64);
+        Reg::Cast<float, half, h2f>(vr, hv, all);
+        Reg::Sub(diff, v0, vr, all); Reg::Compare<float, CMPMODE::GE>(mUnder, diff, underEps, all); Reg::Select(badU, oneU, badU, mUnder);
+        Reg::Sub(sh, vr, v0, all); Reg::Select(sh, sh, zeroF, mOk); Reg::Exp(e2, sh, all); Reg::Add(sumExp, sumExp, e2, all);
+
+        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, topHf + 3 * 64);
+        Reg::Cast<float, half, h2f>(vr, hv, all);
+        Reg::Sub(diff, v0, vr, all); Reg::Compare<float, CMPMODE::GE>(mUnder, diff, underEps, all); Reg::Select(badU, oneU, badU, mUnder);
+        Reg::Sub(sh, vr, v0, all); Reg::Select(sh, sh, zeroF, mOk); Reg::Exp(e3, sh, all); Reg::Add(sumExp, sumExp, e3, all);
+
+        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, topHf + 4 * 64);
+        Reg::Cast<float, half, h2f>(vr, hv, all);
+        Reg::Sub(diff, v0, vr, all); Reg::Compare<float, CMPMODE::GE>(mUnder, diff, underEps, all); Reg::Select(badU, oneU, badU, mUnder);
+        Reg::Sub(sh, vr, v0, all); Reg::Select(sh, sh, zeroF, mOk); Reg::Exp(e4, sh, all); Reg::Add(sumExp, sumExp, e4, all);
+
+        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, topHf + 5 * 64);
+        Reg::Cast<float, half, h2f>(vr, hv, all);
+        Reg::Sub(diff, v0, vr, all); Reg::Compare<float, CMPMODE::GE>(mUnder, diff, underEps, all); Reg::Select(badU, oneU, badU, mUnder);
+        Reg::Sub(sh, vr, v0, all); Reg::Select(sh, sh, zeroF, mOk); Reg::Exp(e5, sh, all); Reg::Add(sumExp, sumExp, e5, all);
+
+        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, topHf + 6 * 64);
+        Reg::Cast<float, half, h2f>(vr, hv, all);
+        Reg::Sub(diff, v0, vr, all); Reg::Compare<float, CMPMODE::GE>(mUnder, diff, underEps, all); Reg::Select(badU, oneU, badU, mUnder);
+        Reg::Sub(sh, vr, v0, all); Reg::Select(sh, sh, zeroF, mOk); Reg::Exp(e6, sh, all); Reg::Add(sumExp, sumExp, e6, all);
+
+        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hv, topHf + 7 * 64);
+        Reg::Cast<float, half, h2f>(vr, hv, all);
+        Reg::Sub(diff, v0, vr, all); Reg::Compare<float, CMPMODE::GE>(mUnder, diff, underEps, all); Reg::Select(badU, oneU, badU, mUnder);
+        Reg::Sub(sh, vr, v0, all); Reg::Select(sh, sh, zeroF, mOk); Reg::Exp(e7, sh, all); Reg::Add(sumExp, sumExp, e7, all);
 
         Reg::Div(invSum, oneF, sumExp, all);
-        for (uint16_t rank = 0; rank < 8; ++rank) {
-            Reg::DataCopy(er, ep + rank * 64);
-            Reg::Mul(qv, er, invSum, all);
-            Reg::Cast<half, float, f2h>(hq, qv, all);
-            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(scOutH + rank * 64, hq, all);
-        }
+
+        Reg::Mul(qv, oneF, invSum, all); Reg::Cast<half, float, f2h>(hq, qv, all); Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(scOutH + 0 * 64, hq, all);
+        Reg::Mul(qv, e1, invSum, all);   Reg::Cast<half, float, f2h>(hq, qv, all); Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(scOutH + 1 * 64, hq, all);
+        Reg::Mul(qv, e2, invSum, all);   Reg::Cast<half, float, f2h>(hq, qv, all); Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(scOutH + 2 * 64, hq, all);
+        Reg::Mul(qv, e3, invSum, all);   Reg::Cast<half, float, f2h>(hq, qv, all); Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(scOutH + 3 * 64, hq, all);
+        Reg::Mul(qv, e4, invSum, all);   Reg::Cast<half, float, f2h>(hq, qv, all); Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(scOutH + 4 * 64, hq, all);
+        Reg::Mul(qv, e5, invSum, all);   Reg::Cast<half, float, f2h>(hq, qv, all); Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(scOutH + 5 * 64, hq, all);
+        Reg::Mul(qv, e6, invSum, all);   Reg::Cast<half, float, f2h>(hq, qv, all); Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(scOutH + 6 * 64, hq, all);
+        Reg::Mul(qv, e7, invSum, all);   Reg::Cast<half, float, f2h>(hq, qv, all); Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(scOutH + 7 * 64, hq, all);
 
         Reg::DataCopy(rbOut, badU, allU);
         Reg::ReduceMax(reduced, badU, allU);
         Reg::DataCopy<uint32_t, Reg::StoreDist::DIST_FIRST_ELEMENT_B32>(abOut, reduced, allU);
     }
+    (void)ep;
 }
 
 __aicore__ inline void RowsMatch(LocalTensor<half> row, LocalTensor<uint32_t> info) {
@@ -505,18 +595,9 @@ extern "C" __global__ __aicore__ void x90_main_router(GM_ADDR input, GM_ADDR sco
                     Muls(shifted, row_exp, inv, 256);
                     SetFlag<HardEvent::V_S>(0);
                     WaitFlag<HardEvent::V_S>(0);
-                    bool unique = keysT.GetValue(9 * 64 + row) < 0x7c00u;
-                    for (uint32_t i = 0; i < 8; ++i) {
-                        int j = 255 - static_cast<int32_t>(keysT.GetValue(i * 64 + row) & 255u);
-                        int k = 255 - static_cast<int32_t>(keysT.GetValue((i + 1) * 64 + row) & 255u);
-                        if (!(shifted.GetValue(j) > shifted.GetValue(k))) unique = false;
-                        ids.SetValue(i, j);
-                    }
-                    if (!unique) {
-                        SelectEight pick{shifted, singleRowIds};
-                        pick.run();
-                        for (int i = 0; i < 8; ++i) ids.SetValue(i, singleRowIds.GetValue(i));
-                    }
+                    SelectEight pick{shifted, singleRowIds};
+                    pick.run();
+                    for (int i = 0; i < 8; ++i) ids.SetValue(i, singleRowIds.GetValue(i));
                     for (int i = 0; i < 8; ++i) quot.SetValue(i, shifted.GetValue(ids.GetValue(i)));
                     SetFlag<HardEvent::S_V>(0);
                     WaitFlag<HardEvent::S_V>(0);

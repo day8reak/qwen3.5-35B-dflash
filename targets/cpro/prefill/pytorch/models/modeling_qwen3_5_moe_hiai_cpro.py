@@ -192,9 +192,10 @@ class Qwen3_5MoeRotaryEmbedding(nn.Module):
     @torch.no_grad()
     @dynamic_rope_update
     def forward(self, x, position_ids):
-        position_ids = position_ids.squeeze(0)
-        cos = torch.index_select(self.cos_cached, 1, position_ids.int()).to(dtype=x.dtype)
-        sin = torch.index_select(self.sin_cached, 1, position_ids.int()).to(dtype=x.dtype)
+        position_ids = position_ids.squeeze(0).int()
+        # Gather along dim=0 on a 2D FP16 table so TorchAir lowers to fast axis-0 GatherV2.
+        cos = torch.index_select(self.cos_cached.squeeze(0).to(dtype=x.dtype), 0, position_ids).unsqueeze(0)
+        sin = torch.index_select(self.sin_cached.squeeze(0).to(dtype=x.dtype), 0, position_ids).unsqueeze(0)
         return cos, sin
 
 
@@ -960,7 +961,7 @@ class Qwen3_5MoeSparseMoeBlock(nn.Module):
         expert_rows, row_ids = self.routed_expert_rows(batch_size, sequence_length, hidden_states, topk_idx)
         return ops.weighted_sum(expert_rows, row_ids, topk_weight.half())
 
-    def forward(self, hidden_states, residual=None, prepared=None, shared_gate=None):
+    def forward(self, hidden_states, residual=None, prepared=None, shared_gate=None, next_norm_weight=None):
         batch_size, sequence_length, hidden_dim = hidden_states.shape
         hidden_states_flat = hidden_states.view(-1, hidden_dim)
 
@@ -1020,6 +1021,13 @@ class Qwen3_5MoeSparseMoeBlock(nn.Module):
         )
         scores = routing_weights.half()
         if fuse_gated_residual:
+            if next_norm_weight is not None:
+                output, next_codes, next_scales = ops.expert_sum_gated_residual_rms_quant(
+                    expert_rows, row_ids, scores, shared_expert_output, shared_gate,
+                    residual.reshape(sequence_length, 2048),
+                    next_norm_weight.half().contiguous(),
+                )
+                return output.reshape(batch_size, sequence_length, hidden_dim), (next_codes, next_scales)
             output = ops.expert_sum_gated_residual(
                 expert_rows, row_ids, scores, shared_expert_output, shared_gate, residual.reshape(sequence_length, 2048)
             )
@@ -1052,6 +1060,20 @@ class Qwen3_5MoeDecoderLayer(nn.Module):
         self.input_layernorm = Qwen3_5MoeRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_attention_layernorm = Qwen3_5MoeRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
+    def can_use_prepared_input(self):
+        if self.block_type == 'linear_attention':
+            return all(
+                isinstance(m, QLinear)
+                for m in (self.linear_attn.in_proj_qkv, self.linear_attn.in_proj_z,
+                          self.linear_attn.in_proj_b, self.linear_attn.in_proj_a)
+            )
+        if self.block_type == 'full_attention':
+            return all(
+                isinstance(m, QLinear)
+                for m in (self.self_attn.q_proj, self.self_attn.k_proj, self.self_attn.v_proj)
+            )
+        return False
+
     def forward(
         self,
         hidden_states,
@@ -1070,6 +1092,8 @@ class Qwen3_5MoeDecoderLayer(nn.Module):
         effective_length: Optional[torch.Tensor] = None,
         position_embeddings=None,
         cache_addr=None,
+        attn_prepared=None,
+        next_input_layernorm_weight=None,
         **kwargs,
     ):
         residual = hidden_states
@@ -1083,15 +1107,12 @@ class Qwen3_5MoeDecoderLayer(nn.Module):
         rows = hidden_states.shape[1] if hidden_states.ndim == 3 else 0
         # Token Mixer
         if self.block_type == 'linear_attention':
-            fuse_in = is_prefill_block and all(
-                isinstance(m, QLinear)
-                for m in (self.linear_attn.in_proj_qkv, self.linear_attn.in_proj_z,
-                          self.linear_attn.in_proj_b, self.linear_attn.in_proj_a)
-            )
+            fuse_in = is_prefill_block and self.can_use_prepared_input()
             if fuse_in:
-                attn_prepared = ops.prefill_rms_quant(
-                    hidden_states.reshape(rows, 2048).contiguous(), self.input_layernorm.weight.half().contiguous()
-                )
+                if attn_prepared is None:
+                    attn_prepared = ops.prefill_rms_quant(
+                        hidden_states.reshape(rows, 2048).contiguous(), self.input_layernorm.weight.half().contiguous()
+                    )
                 attn_in = hidden_states
             else:
                 attn_prepared = None
@@ -1109,14 +1130,12 @@ class Qwen3_5MoeDecoderLayer(nn.Module):
                 **kwargs,
             )
         elif self.block_type == 'full_attention':
-            fuse_in = is_prefill_block and all(
-                isinstance(m, QLinear)
-                for m in (self.self_attn.q_proj, self.self_attn.k_proj, self.self_attn.v_proj)
-            )
+            fuse_in = is_prefill_block and self.can_use_prepared_input()
             if fuse_in:
-                attn_prepared = ops.prefill_rms_quant(
-                    hidden_states.reshape(rows, 2048).contiguous(), self.input_layernorm.weight.half().contiguous()
-                )
+                if attn_prepared is None:
+                    attn_prepared = ops.prefill_rms_quant(
+                        hidden_states.reshape(rows, 2048).contiguous(), self.input_layernorm.weight.half().contiguous()
+                    )
                 attn_in = hidden_states
             else:
                 attn_prepared = None
@@ -1135,7 +1154,8 @@ class Qwen3_5MoeDecoderLayer(nn.Module):
                 **kwargs,
             )
 
-        # MoE MLP (fuses residual + attn_out with post_attention_layernorm + DynamicQuant + shared_gate)
+        # MoE MLP (fuses residual + attn_out with post_attention_layernorm + DynamicQuant + shared_gate,
+        # and optionally fuses next layer's input_layernorm + DynamicQuant into the MoE residual writeback).
         fuse_post = (
             is_prefill_block
             and hidden_states.dtype == torch.float16
@@ -1144,6 +1164,7 @@ class Qwen3_5MoeDecoderLayer(nn.Module):
                 for m in (self.mlp.shared_expert.gate_proj, self.mlp.shared_expert.up_proj, self.mlp.gate)
             )
         )
+        next_prepared = None
         if fuse_post:
             merged_hidden, codes, scales, shared_gate = ops.prefill_add_rms_quant_gate(
                 residual.reshape(rows, 2048).contiguous(),
@@ -1152,15 +1173,25 @@ class Qwen3_5MoeDecoderLayer(nn.Module):
                 self.mlp.shared_expert_gate.weight.reshape(2048).half().contiguous(),
             )
             merged_3d = merged_hidden.reshape(1, rows, 2048)
-            hidden_states = self.mlp(
-                merged_3d, residual=merged_3d, prepared=(codes, scales), shared_gate=shared_gate
+            mlp_out = self.mlp(
+                merged_3d,
+                residual=merged_3d,
+                prepared=(codes, scales),
+                shared_gate=shared_gate,
+                next_norm_weight=next_input_layernorm_weight,
             )
+            if isinstance(mlp_out, tuple):
+                hidden_states, next_prepared = mlp_out
+            else:
+                hidden_states = mlp_out
         else:
             hidden_states = residual + hidden_states
             residual = hidden_states
             hidden_states = self.post_attention_layernorm(hidden_states)
             hidden_states = self.mlp(hidden_states, residual=residual)
 
+        if next_input_layernorm_weight is not None:
+            return hidden_states, present_key_value, next_prepared
         return hidden_states, present_key_value
 
 

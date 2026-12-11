@@ -1,6 +1,89 @@
 #include "kernel_operator.h"
 using namespace AscendC;
 
+// Separate __simd_vf__ with non-unrolled rHalf (2x4 rows) so bisheng passes ONLY
+// <= 4 base pointers via hardware PUSH_PB (zero UB param spill, zero DSB, zero WAIT_FLAGI.V.S #7).
+template<uint16_t W16, uint16_t G16>
+__simd_vf__ inline void ReduceChunk8VF(__ubuf__ int32_t* dp, __ubuf__ half* sp,
+                                       __ubuf__ float* tp, __ubuf__ half* hp) {
+    auto mask = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
+    static constexpr Reg::CastTrait i2f = {Reg::RegLayout::UNKNOWN, Reg::SatMode::UNKNOWN,
+                                           Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    static constexpr Reg::CastTrait h2f = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
+                                           Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
+    static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
+                                           Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    #pragma clang loop unroll(disable)
+    for (uint16_t rHalf = 0; rHalf < 2; ++rHalf) {
+        const uint32_t rOff = static_cast<uint32_t>(rHalf) * 4u;
+        #pragma clang loop unroll(disable)
+        for (uint16_t j = 0; j < W16; j += 64) {
+            Reg::RegTensor<float> sum0, sum1, sum2, sum3;
+            Reg::RegTensor<float> s, term0, term1, term2, term3;
+            Reg::RegTensor<int32_t> d0, d1, d2, d3;
+            Reg::RegTensor<half> hs, p0, p1, p2, p3;
+
+            __ubuf__ int32_t* dpCur = dp + rOff * W16 + j;
+            __ubuf__ half* spCur = sp + j;
+
+            // g = 0: load & promote scale ONCE, reuse across 4 rows (4-way interleaved).
+            Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hs, spCur);
+            Reg::DataCopy(d0, dpCur + 0 * W16);
+            Reg::DataCopy(d1, dpCur + 1 * W16);
+            Reg::DataCopy(d2, dpCur + 2 * W16);
+            Reg::DataCopy(d3, dpCur + 3 * W16);
+            Reg::Cast<float, half, h2f>(s, hs, mask);
+            Reg::Cast<float, int32_t, i2f>(term0, d0, mask);
+            Reg::Cast<float, int32_t, i2f>(term1, d1, mask);
+            Reg::Cast<float, int32_t, i2f>(term2, d2, mask);
+            Reg::Cast<float, int32_t, i2f>(term3, d3, mask);
+            Reg::Mul(sum0, term0, s, mask);
+            Reg::Mul(sum1, term1, s, mask);
+            Reg::Mul(sum2, term2, s, mask);
+            Reg::Mul(sum3, term3, s, mask);
+
+            #pragma clang loop unroll(disable)
+            for (uint16_t g = 1; g < G16; ++g) {
+                dpCur += 8 * W16;
+                spCur += W16;
+                Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hs, spCur);
+                Reg::DataCopy(d0, dpCur + 0 * W16);
+                Reg::DataCopy(d1, dpCur + 1 * W16);
+                Reg::DataCopy(d2, dpCur + 2 * W16);
+                Reg::DataCopy(d3, dpCur + 3 * W16);
+                Reg::Cast<float, half, h2f>(s, hs, mask);
+                Reg::Cast<float, int32_t, i2f>(term0, d0, mask);
+                Reg::Cast<float, int32_t, i2f>(term1, d1, mask);
+                Reg::Cast<float, int32_t, i2f>(term2, d2, mask);
+                Reg::Cast<float, int32_t, i2f>(term3, d3, mask);
+                Reg::MulAddDst(sum0, term0, s, mask);
+                Reg::MulAddDst(sum1, term1, s, mask);
+                Reg::MulAddDst(sum2, term2, s, mask);
+                Reg::MulAddDst(sum3, term3, s, mask);
+            }
+
+            __ubuf__ float* tpCur = tp + rOff;
+            __ubuf__ half* hpCur = hp + rOff * W16 + j;
+            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(term0, tpCur + 0);
+            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(term1, tpCur + 1);
+            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(term2, tpCur + 2);
+            Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(term3, tpCur + 3);
+            Reg::Mul(sum0, sum0, term0, mask);
+            Reg::Mul(sum1, sum1, term1, mask);
+            Reg::Mul(sum2, sum2, term2, mask);
+            Reg::Mul(sum3, sum3, term3, mask);
+            Reg::Cast<half, float, f2h>(p0, sum0, mask);
+            Reg::Cast<half, float, f2h>(p1, sum1, mask);
+            Reg::Cast<half, float, f2h>(p2, sum2, mask);
+            Reg::Cast<half, float, f2h>(p3, sum3, mask);
+            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hpCur + 0 * W16, p0, mask);
+            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hpCur + 1 * W16, p1, mask);
+            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hpCur + 2 * W16, p2, mask);
+            Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hpCur + 3 * W16, p3, mask);
+        }
+    }
+}
+
 // Fully pipelined W4A8 projection with all-group L1 relay, register-resident accumulation,
 // and single-DDR-read L1 weight reuse across NumMB blocks of MBlk rows (for T64/T128/T256).
 template<uint32_t K, uint32_t N, uint32_t W, uint32_t MBlk, uint32_t NumMB, uint32_t Rows>
@@ -19,7 +102,7 @@ class ProjectionAllG {
 
     static constexpr uint32_t dotElems = G * Rows * W;
     static constexpr uint32_t shElems = G * W;
-    static constexpr uint32_t outElems = Rows * W;
+    static constexpr uint32_t outElems = MBlk * W;
     static constexpr uint32_t ubBytes = 2 * dotElems * sizeof(int32_t) + 3 * shElems * sizeof(half)
                                       + 2 * outElems * sizeof(half) + TotalM * sizeof(float);
     static_assert(ubBytes <= 128 * 1024, "KirinX90 UB capacity 128 KiB");
@@ -35,13 +118,25 @@ class ProjectionAllG {
     GlobalTensor<half> scale, y;
     GlobalTensor<float> ts;
 
-    __aicore__ inline void PackA(uint32_t rowBase) {
+    __aicore__ inline void PackAMB(uint32_t rowBase, uint32_t mb, uint32_t eventId) {
         auto a = lhs.template Get<int8_t>();
-        Nd2NzParams pr{};
-        pr.ndNum = 1; pr.nValue = 16; pr.dValue = 256; pr.srcDValue = K;
-        pr.dstNzC0Stride = 16; pr.dstNzNStride = 1;
         constexpr uint32_t strips = MBlk / 16;
-        for (uint32_t mb = 0; mb < NumMB; ++mb) {
+        if constexpr (16u * K <= 65535u) {
+            // Single ndNum=strips Nd2Nz burst per K-group (4x fewer MTE2 calls for K=2048).
+            Nd2NzParams pr{};
+            pr.ndNum = strips; pr.nValue = 16; pr.dValue = 256;
+            pr.srcNdMatrixStride = static_cast<uint16_t>(16u * K);
+            pr.srcDValue = K;
+            pr.dstNzC0Stride = 16; pr.dstNzNStride = 1;
+            pr.dstNzMatrixStride = 4096;
+            for (uint32_t g = 0; g < G; ++g) {
+                DataCopy(a[(mb * G + g) * MBlk * 256],
+                         x[static_cast<uint64_t>(rowBase + mb * MBlk) * K + g * 256], pr);
+            }
+        } else {
+            Nd2NzParams pr{};
+            pr.ndNum = 1; pr.nValue = 16; pr.dValue = 256; pr.srcDValue = K;
+            pr.dstNzC0Stride = 16; pr.dstNzNStride = 1;
             for (uint32_t g = 0; g < G; ++g) {
                 for (uint32_t m = 0; m < strips; ++m) {
                     DataCopy(a[(mb * G + g) * MBlk * 256 + m * 4096],
@@ -49,7 +144,7 @@ class ProjectionAllG {
                 }
             }
         }
-        PipeBarrier<PIPE_ALL>();
+        SetFlag<HardEvent::MTE2_MTE1>(eventId);
     }
 
     __aicore__ inline void ReduceChunk(uint32_t rowBase, uint32_t prevMb, uint32_t prevRSlot,
@@ -60,7 +155,7 @@ class ProjectionAllG {
         const uint32_t vSlot = chunkIdx & 1;
         const uint32_t localRow = chunkIdx * Rows;
         const uint32_t tokIdx = prevMb * MBlk + localRow;
-        const uint32_t globalRow = rowBase + tokIdx;
+        const uint32_t globalBlockRow = rowBase + prevMb * MBlk;
         WaitFlag<HardEvent::V_MTE1>(vSlot);
         DataCopy(dot[vSlot], relBase[(prevRSlot * G * MBlk + localRow) * W],
                  DataCopyParams{static_cast<uint16_t>(G), static_cast<uint16_t>(Rows * W / 8),
@@ -68,57 +163,27 @@ class ProjectionAllG {
         SetFlag<HardEvent::MTE1_V>(vSlot);
         WaitFlag<HardEvent::MTE1_V>(vSlot);
         if (prevMb == 0 && chunkIdx == 0) WaitFlag<HardEvent::MTE2_V>(2 + prevShSlot);
-        WaitFlag<HardEvent::MTE3_V>(vSlot);
+        if (chunkIdx == 0) WaitFlag<HardEvent::MTE3_V>(prevRSlot);
 
-        auto dp = (__ubuf__ int32_t*)dot[vSlot].GetPhyAddr();
-        auto sp = (__ubuf__ half*)sh[prevShSlot].GetPhyAddr();
-        auto tp = (__ubuf__ float*)tok[tokIdx].GetPhyAddr();
-        auto hp = (__ubuf__ half*)out[vSlot].GetPhyAddr();
-        __VEC_SCOPE__ {
-            auto mask = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
-            static constexpr Reg::CastTrait i2f = {Reg::RegLayout::UNKNOWN, Reg::SatMode::UNKNOWN,
-                                                   Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-            static constexpr Reg::CastTrait h2f = {Reg::RegLayout::ZERO, Reg::SatMode::UNKNOWN,
-                                                   Reg::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
-            static constexpr Reg::CastTrait f2h = {Reg::RegLayout::ZERO, Reg::SatMode::SAT,
-                                                   Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-            static constexpr uint16_t W16 = static_cast<uint16_t>(W);
-            static constexpr uint16_t Rows16 = static_cast<uint16_t>(Rows);
-            static constexpr uint16_t G16 = static_cast<uint16_t>(G);
-            for (uint16_t j = 0; j < W16; j += 64) {
-                for (uint16_t rr = 0; rr < Rows16; ++rr) {
-                    Reg::RegTensor<int32_t> d;
-                    Reg::RegTensor<half> hs, packed;
-                    Reg::RegTensor<float> s, term, sum, token;
-                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hs, sp + j);
-                    Reg::Cast<float, half, h2f>(s, hs, mask);
-                    Reg::DataCopy(d, dp + rr * W16 + j);
-                    Reg::Cast<float, int32_t, i2f>(term, d, mask);
-                    Reg::Mul(sum, term, s, mask);
-                    for (uint16_t g = 1; g < G16; ++g) {
-                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hs, sp + g * W16 + j);
-                        Reg::Cast<float, half, h2f>(s, hs, mask);
-                        Reg::DataCopy(d, dp + (g * Rows16 + rr) * W16 + j);
-                        Reg::Cast<float, int32_t, i2f>(term, d, mask);
-                        Reg::MulAddDst(sum, term, s, mask);
-                    }
-                    Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(token, tp + rr);
-                    Reg::Mul(sum, sum, token, mask);
-                    Reg::Cast<half, float, f2h>(packed, sum, mask);
-                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hp + rr * W16 + j, packed, mask);
-                }
-            }
-        }
+        static_assert(Rows == 8, "ReduceChunk8VF expects Rows == 8");
+        ReduceChunk8VF<static_cast<uint16_t>(W), static_cast<uint16_t>(G)>(
+            (__ubuf__ int32_t*)dot[vSlot].GetPhyAddr(),
+            (__ubuf__ half*)sh[prevShSlot].GetPhyAddr(),
+            (__ubuf__ float*)tok[tokIdx].GetPhyAddr(),
+            (__ubuf__ half*)out[prevRSlot][localRow * W].GetPhyAddr());
+
         SetFlag<HardEvent::V_MTE1>(vSlot);
         if (prevMb == NumMB - 1 && chunkIdx == Chunks - 1) {
             SetFlag<HardEvent::V_MTE2>(2 + prevShSlot);
         }
-        SetFlag<HardEvent::V_MTE3>(vSlot);
-        WaitFlag<HardEvent::V_MTE3>(vSlot);
-        DataCopy(y[static_cast<uint64_t>(globalRow) * N + prevCol], out[vSlot],
-                 DataCopyParams{static_cast<uint16_t>(Rows), static_cast<uint16_t>(W / 16), 0,
-                                static_cast<uint16_t>((N - W) / 16)});
-        SetFlag<HardEvent::MTE3_V>(vSlot);
+        if (chunkIdx == Chunks - 1) {
+            SetFlag<HardEvent::V_MTE3>(prevRSlot);
+            WaitFlag<HardEvent::V_MTE3>(prevRSlot);
+            DataCopy(y[static_cast<uint64_t>(globalBlockRow) * N + prevCol], out[prevRSlot],
+                     DataCopyParams{static_cast<uint16_t>(MBlk), static_cast<uint16_t>(W / 16), 0,
+                                    static_cast<uint16_t>((N - W) / 16)});
+            SetFlag<HardEvent::MTE3_V>(prevRSlot);
+        }
     }
 
     __aicore__ inline void FetchTile(uint32_t tIdx, LocalTensor<uint8_t> w1Base, LocalTensor<half> (&sh)[3]) {
@@ -175,7 +240,9 @@ public:
 
         for (uint32_t rowBase = 0; rowBase < totalRows; rowBase += TotalM) {
             DataCopy(tok, ts[rowBase], TotalM);
-            PackA(rowBase);
+            SetFlag<HardEvent::MTE2_V>(5);
+            // Pack mb=0 first so FetchTile(0) + sIdx=0 Cube can start while mb=1 packs in parallel!
+            PackAMB(rowBase, 0, 2);
 
             SetFlag<HardEvent::MTE1_MTE2>(0);
             SetFlag<HardEvent::MTE1_MTE2>(1);
@@ -194,12 +261,32 @@ public:
             SetFlag<HardEvent::MTE3_V>(1);
 
             FetchTile(0, w1Base, sh);
+            if constexpr (NumMB > 1) {
+                PackAMB(rowBase, 1, 3);
+            }
+            WaitFlag<HardEvent::MTE2_MTE1>(2);
+            WaitFlag<HardEvent::MTE2_V>(5);
             for (uint32_t sIdx = 0; sIdx < TotalSteps; ++sIdx) {
                 const uint32_t tIdx = sIdx / NumMB;
                 const uint32_t mb = sIdx % NumMB;
                 const uint32_t wSlot = NumTiles > 1 ? (tIdx & 1) : 0;
                 const uint32_t rSlot = TotalSteps > 1 ? (sIdx & 1) : 0;
 
+                if constexpr (NumMB > 1) {
+                    if (sIdx == 1) {
+                        WaitFlag<HardEvent::MTE2_MTE1>(3);
+                        if constexpr (NumMB > 2) PackAMB(rowBase, 2, 2);
+                    }
+                }
+                if constexpr (NumMB > 2) {
+                    if (sIdx == 2) {
+                        WaitFlag<HardEvent::MTE2_MTE1>(2);
+                        if constexpr (NumMB > 3) PackAMB(rowBase, 3, 3);
+                    }
+                }
+                if constexpr (NumMB > 3) {
+                    if (sIdx == 3) WaitFlag<HardEvent::MTE2_MTE1>(3);
+                }
                 if (mb == 0 && tIdx + 1 < NumTiles) {
                     FetchTile(tIdx + 1, w1Base, sh);
                 }

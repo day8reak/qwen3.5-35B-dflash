@@ -21,22 +21,21 @@ extern "C" __global__ __aicore__ void x90_merge_gqa_gate_quant(
     codesGM.SetGlobalBuffer(reinterpret_cast<__gm__ int8_t*>(codesOut));
     scalesGM.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(scalesOut));
 
-    // UB layout (~82 KiB <= 128 KiB):
-    // mBase[2*8192 half] (32K) | gBase[2*8192 half] (32K) | cBase[2*8192 int8] (16K)
-    // scalesAll[256 f32] (1K) | maxima[64] + half63[64] + invbuf[64] + selector[64] (1K)
+    // Split dataBuf (MTE2/MTE3 streaming) from metaBuf (scalar-read scales/metadata) -> zero MTE3.S #7!
     TPipe pipe;
-    TBuf<TPosition::VECCALC> work;
-    pipe.InitBuffer(work, 84 * 1024);
+    TBuf<TPosition::VECCALC> dataBuf, metaBuf;
+    pipe.InitBuffer(dataBuf, 80 * 1024);
+    pipe.InitBuffer(metaBuf, 8 * 1024);
 
-    auto mBase = work.Get<half>();
+    auto mBase = dataBuf.Get<half>();
     auto gBase = mBase[2 * kTileElems];
     auto cBase = gBase[2 * kTileElems].ReinterpretCast<int8_t>();
-    auto scalesAll = cBase[2 * kTileElems].ReinterpretCast<float>();
+    auto scalesAll = metaBuf.Get<float>();
     auto maxima = scalesAll[kMaxTokens];
     auto half63 = maxima[64];
     auto invbuf = half63[64];
     auto selector = invbuf[64].ReinterpretCast<uint32_t>();
-    auto scaleTmp = selector[64].ReinterpretCast<float>();
+    auto scalesPad = selector[64].ReinterpretCast<float>(); // 128 tiles * 8 floats (32B aligned per tile)
 
     const DataCopyParams gatherHeads{8, 16, static_cast<uint16_t>((tokens - 1) * 16), 0};
 
@@ -60,7 +59,7 @@ extern "C" __global__ __aicore__ void x90_merge_gqa_gate_quant(
     auto cut = reinterpret_cast<__ubuf__ float*>(half63.GetPhyAddr());
     auto ip = reinterpret_cast<__ubuf__ float*>(invbuf.GetPhyAddr());
     auto sflags = reinterpret_cast<__ubuf__ uint32_t*>(selector.GetPhyAddr());
-    auto scaleTmpP = reinterpret_cast<__ubuf__ uint32_t*>(scaleTmp.GetPhyAddr());
+    auto scalesPadP = reinterpret_cast<__ubuf__ uint32_t*>(scalesPad.GetPhyAddr());
 
     for (uint32_t ti = 0; ti < numTiles; ++ti) {
         const uint32_t slot = ti & 1;
@@ -98,32 +97,90 @@ extern "C" __global__ __aicore__ void x90_merge_gqa_gate_quant(
             Reg::Duplicate(clamp20, 20.0f, all);
             Reg::Duplicate(mask7fff, static_cast<uint16_t>(0x7fff), allH);
 
+            #pragma clang loop unroll(disable)
             for (uint16_t r = 0; r < static_cast<uint16_t>(kTileTok); ++r) {
                 Reg::RegTensor<uint16_t> largest16, mag16, red16;
                 Reg::Duplicate(largest16, static_cast<uint16_t>(0), allH);
-                const uint32_t tokOff = static_cast<uint32_t>(r) * kWidth;
-                for (uint16_t col = 0; col < static_cast<uint16_t>(kWidth); col += 64) {
-                    Reg::RegTensor<half> hm, hg, hsig, hy;
-                    Reg::RegTensor<float> fm, fg, arg, sig, yv;
-                    Reg::MaskReg valid;
-                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hg, gp + tokOff + col);
-                    Reg::Cast<float, half, h2f>(fg, hg, all);
-                    Reg::Compare<float, CMPMODE::EQ>(valid, fg, fg, all);
-                    Reg::Muls(arg, fg, -1.0f, all);
-                    Reg::Min(arg, arg, clamp20, all);
-                    Reg::Exp(arg, arg, all);
-                    Reg::Adds(arg, arg, 1.0f, all);
-                    Reg::Div(sig, one, arg, all);
-                    Reg::Select(sig, sig, fg, valid);
-                    Reg::Cast<half, float, f2h>(hsig, sig, all);
-                    Reg::Cast<float, half, h2f>(sig, hsig, all);
-
-                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hm, xp + tokOff + col);
-                    Reg::Cast<float, half, h2f>(fm, hm, all);
-                    Reg::Mul(yv, fm, sig, all);
-                    Reg::Cast<half, float, f2h>(hy, yv, all);
-                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(xp + tokOff + col, hy, all);
-                    Reg::And(mag16, (Reg::RegTensor<uint16_t>&)hy, mask7fff, allH);
+                __ubuf__ half* xpCur = xp + static_cast<uint32_t>(r) * kWidth;
+                __ubuf__ half* gpCur = gp + static_cast<uint32_t>(r) * kWidth;
+                #pragma clang loop unroll(disable)
+                for (uint16_t col = 0; col < static_cast<uint16_t>(kWidth); col += 256) {
+                    Reg::RegTensor<half> h0, h1, h2, h3;
+                    Reg::RegTensor<float> fg0, fg1, fg2, fg3, a0, a1, a2, a3;
+                    Reg::MaskReg v0, v1, v2, v3;
+                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h0, gpCur + 0);
+                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h1, gpCur + 64);
+                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h2, gpCur + 128);
+                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h3, gpCur + 192);
+                    gpCur += 256;
+                    Reg::Cast<float, half, h2f>(fg0, h0, all);
+                    Reg::Cast<float, half, h2f>(fg1, h1, all);
+                    Reg::Cast<float, half, h2f>(fg2, h2, all);
+                    Reg::Cast<float, half, h2f>(fg3, h3, all);
+                    Reg::Compare<float, CMPMODE::EQ>(v0, fg0, fg0, all);
+                    Reg::Compare<float, CMPMODE::EQ>(v1, fg1, fg1, all);
+                    Reg::Compare<float, CMPMODE::EQ>(v2, fg2, fg2, all);
+                    Reg::Compare<float, CMPMODE::EQ>(v3, fg3, fg3, all);
+                    Reg::Muls(a0, fg0, -1.0f, all);
+                    Reg::Muls(a1, fg1, -1.0f, all);
+                    Reg::Muls(a2, fg2, -1.0f, all);
+                    Reg::Muls(a3, fg3, -1.0f, all);
+                    Reg::Min(a0, a0, clamp20, all);
+                    Reg::Min(a1, a1, clamp20, all);
+                    Reg::Min(a2, a2, clamp20, all);
+                    Reg::Min(a3, a3, clamp20, all);
+                    Reg::Exp(a0, a0, all);
+                    Reg::Exp(a1, a1, all);
+                    Reg::Exp(a2, a2, all);
+                    Reg::Exp(a3, a3, all);
+                    Reg::Adds(a0, a0, 1.0f, all);
+                    Reg::Adds(a1, a1, 1.0f, all);
+                    Reg::Adds(a2, a2, 1.0f, all);
+                    Reg::Adds(a3, a3, 1.0f, all);
+                    Reg::Div(a0, one, a0, all);
+                    Reg::Div(a1, one, a1, all);
+                    Reg::Div(a2, one, a2, all);
+                    Reg::Div(a3, one, a3, all);
+                    Reg::Select(a0, a0, fg0, v0);
+                    Reg::Select(a1, a1, fg1, v1);
+                    Reg::Select(a2, a2, fg2, v2);
+                    Reg::Select(a3, a3, fg3, v3);
+                    Reg::Cast<half, float, f2h>(h0, a0, all);
+                    Reg::Cast<half, float, f2h>(h1, a1, all);
+                    Reg::Cast<half, float, f2h>(h2, a2, all);
+                    Reg::Cast<half, float, f2h>(h3, a3, all);
+                    Reg::Cast<float, half, h2f>(a0, h0, all);
+                    Reg::Cast<float, half, h2f>(a1, h1, all);
+                    Reg::Cast<float, half, h2f>(a2, h2, all);
+                    Reg::Cast<float, half, h2f>(a3, h3, all);
+                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h0, xpCur + 0);
+                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h1, xpCur + 64);
+                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h2, xpCur + 128);
+                    Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(h3, xpCur + 192);
+                    Reg::Cast<float, half, h2f>(fg0, h0, all);
+                    Reg::Cast<float, half, h2f>(fg1, h1, all);
+                    Reg::Cast<float, half, h2f>(fg2, h2, all);
+                    Reg::Cast<float, half, h2f>(fg3, h3, all);
+                    Reg::Mul(fg0, fg0, a0, all);
+                    Reg::Mul(fg1, fg1, a1, all);
+                    Reg::Mul(fg2, fg2, a2, all);
+                    Reg::Mul(fg3, fg3, a3, all);
+                    Reg::Cast<half, float, f2h>(h0, fg0, all);
+                    Reg::Cast<half, float, f2h>(h1, fg1, all);
+                    Reg::Cast<half, float, f2h>(h2, fg2, all);
+                    Reg::Cast<half, float, f2h>(h3, fg3, all);
+                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(xpCur + 0, h0, all);
+                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(xpCur + 64, h1, all);
+                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(xpCur + 128, h2, all);
+                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(xpCur + 192, h3, all);
+                    xpCur += 256;
+                    Reg::And(mag16, (Reg::RegTensor<uint16_t>&)h0, mask7fff, allH);
+                    Reg::Max(largest16, largest16, mag16, allH);
+                    Reg::And(mag16, (Reg::RegTensor<uint16_t>&)h1, mask7fff, allH);
+                    Reg::Max(largest16, largest16, mag16, allH);
+                    Reg::And(mag16, (Reg::RegTensor<uint16_t>&)h2, mask7fff, allH);
+                    Reg::Max(largest16, largest16, mag16, allH);
+                    Reg::And(mag16, (Reg::RegTensor<uint16_t>&)h3, mask7fff, allH);
                     Reg::Max(largest16, largest16, mag16, allH);
                 }
                 Reg::ReduceMax(red16, largest16, allH);
@@ -132,12 +189,7 @@ extern "C" __global__ __aicore__ void x90_merge_gqa_gate_quant(
         }
         PipeBarrier<PIPE_V>();
 
-        X90DynQuant::ComputeExactScales(kTileTok, hmp, mp, scaleTmpP, cut, ip, sflags);
-        SetFlag<HardEvent::V_S>(0);
-        WaitFlag<HardEvent::V_S>(0);
-        for (uint32_t r = 0; r < kTileTok; ++r) {
-            scalesAll.SetValue(ti * kTileTok + r, scaleTmp.GetValue(r));
-        }
+        X90DynQuant::ComputeExactScales(kTileTok, hmp, mp, scalesPadP + ti * 8, cut, ip, sflags);
         PipeBarrier<PIPE_V>();
         X90DynQuant::QuantizeRowsExact<static_cast<uint16_t>(kTileTok), static_cast<uint16_t>(kWidth)>(
             xp, op, mp, cut, ip, sflags);
@@ -153,6 +205,12 @@ extern "C" __global__ __aicore__ void x90_merge_gqa_gate_quant(
     WaitFlag<HardEvent::V_MTE2>(1);
     WaitFlag<HardEvent::MTE3_V>(0);
     WaitFlag<HardEvent::MTE3_V>(1);
+    SetFlag<HardEvent::V_S>(0);
+    WaitFlag<HardEvent::V_S>(0);
+    for (uint32_t ti = 0; ti < numTiles; ++ti) {
+        scalesAll.SetValue(ti * 2 + 0, scalesPad.GetValue(ti * 8 + 0));
+        scalesAll.SetValue(ti * 2 + 1, scalesPad.GetValue(ti * 8 + 1));
+    }
     SetFlag<HardEvent::S_MTE3>(0);
     WaitFlag<HardEvent::S_MTE3>(0);
     DataCopy(scalesGM, scalesAll, tokens);

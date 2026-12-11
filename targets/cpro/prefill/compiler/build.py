@@ -149,7 +149,8 @@ def _run_atc_with_ge_lib(cmd, work: Path, env: dict, log: Path, ge_lib: Path | N
 
 
 def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
-                   layers: int = 40, ge_lib: Path | None = None, allow_stock_ge: bool = False) -> dict:
+                   layers: int = 40, ge_lib: Path | None = None, allow_stock_ge: bool = False,
+                   soc_version: str = "KirinX90") -> dict:
     """Consume the exporter's file in place. ATC alone writes the deployable OMC."""
     if layers > 4 and ge_lib is None and not allow_stock_ge:
         raise RuntimeError(
@@ -172,7 +173,7 @@ def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
     combined = f"{phase}_weight_combined"
     for directory in (work, output):
         (directory / combined).symlink_to(weights / combined)
-    cmd = ["atc", "--framework=1", "--soc_version=KirinX90", "--input_format=ND",
+    cmd = ["atc", "--framework=1", f"--soc_version={soc_version}", "--input_format=ND",
            "--external_weight=2", f"--model={air}", f"--output={output / phase}"]
     ge_info = _run_atc_with_ge_lib(cmd, work, dict(env, ASCEND_CUSTOM_OPP_PATH=str(vendor)),
                                    output / "atc.log", ge_lib)
@@ -213,7 +214,7 @@ def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
 def build(phase: str, out: Path, layers: int = 40, ge_lib: Path | None = None,
           allow_stock_ge: bool = False, te_parallel: int = 2,
           vendor_path: Path | None = None, air_path: Path | None = None,
-          prefill_rows: int = 64):
+          prefill_rows: int = 64, soc_version: str = "KirinX90"):
     rows = prefill_rows if phase == "prefill" else 1
     out.mkdir(parents=True, exist_ok=True)
     attempt = Path(tempfile.mkdtemp(prefix=f"{phase}-{layers}l-", dir=out))
@@ -242,7 +243,8 @@ def build(phase: str, out: Path, layers: int = 40, ge_lib: Path | None = None,
         run(["bash", ROOT / "export.sh", str(rows), str(layers)], attempt, env, attempt / "export.log")
         air, = (attempt / "export").rglob("export.air")
     result = compile_export(phase, air, attempt, vendor, env, layers=layers,
-                            ge_lib=ge_lib, allow_stock_ge=allow_stock_ge)
+                            ge_lib=ge_lib, allow_stock_ge=allow_stock_ge,
+                            soc_version=soc_version)
     if any(checksum(ROOT / path) != digest for path, digest in sources.items()):
         raise RuntimeError("Sources changed during the build")
     air_record = str(air.relative_to(attempt)) if air.is_relative_to(attempt) else str(air)
@@ -266,6 +268,8 @@ if __name__ == "__main__":
     parser.add_argument("--te-parallel-compiler", type=int, default=2)
     parser.add_argument("--vendor", type=Path, default=None, help="Reuse a pre-built custom OPP vendor dir")
     parser.add_argument("--air", type=Path, default=None, help="Reuse an already exported AIR file")
+    parser.add_argument("--soc", type=str, default="KirinX90",
+                        help="ATC --soc_version target (e.g. KirinX90 or Kirin9030)")
     args = parser.parse_args()
     if not shutil.which("atc"):
         parser.error("Activate CANN 9.3.0 before compiling")
@@ -274,4 +278,5 @@ if __name__ == "__main__":
     for phase in (("prefill", "decode") if args.phase == "both" else (args.phase,)):
         build(phase, args.out.resolve(), layers=args.layers, ge_lib=args.ge_lib,
               allow_stock_ge=args.allow_stock_ge, te_parallel=args.te_parallel_compiler,
-              vendor_path=args.vendor, air_path=args.air, prefill_rows=args.rows)
+              vendor_path=args.vendor, air_path=args.air, prefill_rows=args.rows,
+              soc_version=args.soc)
