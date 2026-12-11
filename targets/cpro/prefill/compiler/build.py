@@ -32,7 +32,7 @@ def run(command, directory, env, log):
         raise RuntimeError(f"Command exited {result.returncode}, see {log}")
 
 
-def inspect_air(air: Path, phase: str, layers: int = 40) -> dict:
+def inspect_air(air: Path, phase: str, layers: int = 40, context: int | None = None) -> dict:
     from google.protobuf import descriptor_pool, message_factory
     if layers % 4 != 0 or layers <= 0:
         raise ValueError(f"Expected a positive multiple of 4 layers, got {layers}")
@@ -61,26 +61,46 @@ def inspect_air(air: Path, phase: str, layers: int = 40) -> dict:
                     if n.type == "Data" and n.name.startswith("RefData_layer_"))
     if len(states) != state_count:
         raise ValueError(f"Expected {state_count} named cache inputs, found {len(states)}")
+    detected_pages = None
     for index, (_, state) in enumerate(states):
         layer, slot = divmod(index, 2)
-        shape = (64, 32, 32, 16) if layer % 4 == 3 else ((1, 8192, 4) if slot == 0 else (1, 32, 128, 128))
         desc = state.output_desc[0]
-        if state.name != f"RefData_layer_{layer}_{slot}" or tuple(desc.shape.dim) != shape or desc.dtype != 2:
-            raise ValueError(f"Wrong input for layer {layer}, state {slot}: {state.name}")
+        dims = tuple(desc.shape.dim)
+        if layer % 4 == 3:
+            if len(dims) != 4 or dims[1:] != (32, 32, 16) or dims[0] <= 0 or dims[0] > 4096:
+                raise ValueError(f"Wrong GQA cache shape for layer {layer}, state {slot}: {dims}")
+            if detected_pages is None:
+                detected_pages = dims[0]
+            elif dims[0] != detected_pages:
+                raise ValueError(f"Inconsistent GQA page count at layer {layer}: {dims[0]} != {detected_pages}")
+            if context is not None and dims[0] * 32 != context:
+                raise ValueError(f"GQA cache context {dims[0] * 32} != expected {context}")
+            if state.name != f"RefData_layer_{layer}_{slot}" or desc.dtype != 2:
+                raise ValueError(f"Wrong input for layer {layer}, state {slot}: {state.name}")
+        else:
+            shape = (1, 8192, 4) if slot == 0 else (1, 32, 128, 128)
+            if state.name != f"RefData_layer_{layer}_{slot}" or dims != shape or desc.dtype != 2:
+                raise ValueError(f"Wrong input for layer {layer}, state {slot}: {state.name}")
     gdr = "X90FloatGateGdr" if phase == "prefill" else "X90StepGatesGdr"
     outputs, = [node for node in graph.op if node.type == "NetOutput"]
     if sum(node.type == gdr for node in graph.op) != gdn_layers:
         raise ValueError(f"Expected {gdn_layers} GDN layers")
     if phase == "prefill":
         from paged_gqa_contract import check_paged_gqa
-        check_paged_gqa(graph, gqa_layers)
+        check_paged_gqa(graph, gqa_layers, max_pages=detected_pages)
         from expert_residual_contract import check_expert_residual
         check_expert_residual(graph, layers)
     elif sum(node.type == "AdnFusedInferAttention" for node in graph.op) != gqa_layers:
         raise ValueError(f"Expected {gqa_layers} Decode attention layers")
     if len([edge for edge in outputs.input if edge and not edge.endswith(":-1")]) != state_count + 1:
         raise ValueError(f"Expected logits and {state_count} state outputs")
-    return {"layers": layers, "windows": len(windows), "nodes": len(nodes), "sha256": checksum(air)}
+    return {
+        "layers": layers,
+        "context": (detected_pages * 32 if detected_pages else 0),
+        "windows": len(windows),
+        "nodes": len(nodes),
+        "sha256": checksum(air),
+    }
 
 
 def _run_atc_with_ge_lib(cmd, work: Path, env: dict, log: Path, ge_lib: Path | None):
@@ -150,7 +170,7 @@ def _run_atc_with_ge_lib(cmd, work: Path, env: dict, log: Path, ge_lib: Path | N
 
 def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
                    layers: int = 40, ge_lib: Path | None = None, allow_stock_ge: bool = False,
-                   soc_version: str = "KirinX90") -> dict:
+                   soc_version: str = "KirinX90", context: int | None = None) -> dict:
     """Consume the exporter's file in place. ATC alone writes the deployable OMC."""
     if layers > 4 and ge_lib is None and not allow_stock_ge:
         raise RuntimeError(
@@ -160,7 +180,7 @@ def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
             "Pass --ge-lib /path/to/libge_common_base.so or set GE_COMMON_BASE_LIB "
             "(pass --allow-stock-ge only if your CANN toolkit already includes this fix)."
         )
-    audit = inspect_air(air, phase, layers=layers)
+    audit = inspect_air(air, phase, layers=layers, context=context)
     work = output / "atc-work"
     work.mkdir()
     # TorchAir FileConstant paths are relative to the parent of the graph directory.
@@ -196,6 +216,14 @@ def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
             f"OMC FileConstant relocation audit failed: fc_ok={rel['ok_fc_refs']}/{rel['total_fc_refs']} "
             f"raw_var={rel['raw_var_args']} samples={rel['bad_samples'][:3]}"
         )
+    zc = omc_report["zero_copy"]
+    if zc["io_offsets_ge_4gib"] != 0:
+        raise RuntimeError(
+            f"OMC zero-copy IO offset >= 4 GiB (KirinX90 HiAI ROM 32-bit truncation limit!): "
+            f"memory_size={zc['memory_size']/1073741824:.3f} GiB "
+            f"io_offsets_ge_4gib={zc['io_offsets_ge_4gib']} samples={zc['bad_samples'][:3]}. "
+            f"Reduce --context (for 40L Qwen3.5-35B-A3B, max safe power-of-2 context is 65536)."
+        )
     audit.update(
         omc_sha256=checksum(omc),
         weight=sidecar.name,
@@ -206,6 +234,7 @@ def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
             "missing_count": omc_report["missing_count"],
             "kernel_mismatches": len(omc_report["kernel_mismatches"]),
             "relocation": rel,
+            "zero_copy": zc,
         },
     )
     return audit
@@ -214,14 +243,18 @@ def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
 def build(phase: str, out: Path, layers: int = 40, ge_lib: Path | None = None,
           allow_stock_ge: bool = False, te_parallel: int = 2,
           vendor_path: Path | None = None, air_path: Path | None = None,
-          prefill_rows: int = 64, soc_version: str = "KirinX90"):
+          prefill_rows: int = 64, soc_version: str = "KirinX90", context: int | None = None):
     rows = prefill_rows if phase == "prefill" else 1
+    ctx_len = context if context is not None else 65536
     out.mkdir(parents=True, exist_ok=True)
     attempt = Path(tempfile.mkdtemp(prefix=f"{phase}-{layers}l-", dir=out))
     print(f"Build directory {attempt}", flush=True)
     for name in ("export", "tmp", "cache", "vendor"):
         (attempt / name).mkdir()
-    env = dict(os.environ, TMPDIR=str(attempt / "tmp"), EXPORT_DIR=str(attempt / "export"),
+    # Keep TMPDIR on native Linux tmpfs/ext4 (multiprocessing.Manager binds AF_UNIX sockets,
+    # which fail with EOPNOTSUPP when --out is on a mounted Windows/WSL drvfs drive).
+    native_tmp = Path(tempfile.mkdtemp(prefix=f"cpro_{phase}_{layers}l_tmp_"))
+    env = dict(os.environ, TMPDIR=str(native_tmp), EXPORT_DIR=str(attempt / "export"),
                ASCEND_CACHE_PATH=str(attempt / "cache"), XDG_CACHE_HOME=str(attempt / "cache"),
                PYTHONDONTWRITEBYTECODE="1", MULTI_THREAD_COMPILE="0",
                TE_PARALLEL_COMPILER=str(te_parallel))
@@ -240,11 +273,11 @@ def build(phase: str, out: Path, layers: int = 40, ge_lib: Path | None = None,
     if air_path is not None:
         air = air_path.resolve(strict=True)
     else:
-        run(["bash", ROOT / "export.sh", str(rows), str(layers)], attempt, env, attempt / "export.log")
+        run(["bash", ROOT / "export.sh", str(rows), str(layers), str(ctx_len)], attempt, env, attempt / "export.log")
         air, = (attempt / "export").rglob("export.air")
     result = compile_export(phase, air, attempt, vendor, env, layers=layers,
                             ge_lib=ge_lib, allow_stock_ge=allow_stock_ge,
-                            soc_version=soc_version)
+                            soc_version=soc_version, context=context)
     if any(checksum(ROOT / path) != digest for path, digest in sources.items()):
         raise RuntimeError("Sources changed during the build")
     air_record = str(air.relative_to(attempt)) if air.is_relative_to(attempt) else str(air)
@@ -270,6 +303,8 @@ if __name__ == "__main__":
     parser.add_argument("--air", type=Path, default=None, help="Reuse an already exported AIR file")
     parser.add_argument("--soc", type=str, default="KirinX90",
                         help="ATC --soc_version target (e.g. KirinX90 or Kirin9030)")
+    parser.add_argument("--context", type=int, default=None,
+                        help="Max KV cache context length (default: 65536; 40L KirinX90 ROM safe ceiling under 4 GiB zero-copy offset limit)")
     args = parser.parse_args()
     if not shutil.which("atc"):
         parser.error("Activate CANN 9.3.0 before compiling")
@@ -279,4 +314,4 @@ if __name__ == "__main__":
         build(phase, args.out.resolve(), layers=args.layers, ge_lib=args.ge_lib,
               allow_stock_ge=args.allow_stock_ge, te_parallel=args.te_parallel_compiler,
               vendor_path=args.vendor, air_path=args.air, prefill_rows=args.rows,
-              soc_version=args.soc)
+              soc_version=args.soc, context=args.context)

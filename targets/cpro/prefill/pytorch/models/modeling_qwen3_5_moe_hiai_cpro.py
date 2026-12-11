@@ -46,7 +46,8 @@ def last_dim_slice(x, start, width):
 
 def rotate_half(x):
     width = x.shape[-1] // 2
-    return ops.concat(-last_dim_slice(x, width, width), last_dim_slice(x, 0, width), -1)
+    # Use Mul(-1.0) rather than unary Neg: KirinX90 has no AICore Neg kernel and rejects AICPU Neg at OMC Init.
+    return ops.concat(last_dim_slice(x, width, width) * (-1.0), last_dim_slice(x, 0, width), -1)
 
 
 def apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=1):
@@ -297,6 +298,7 @@ class Qwen3_5MoeAttention(nn.Module):
         prepared=None,
         position_embeddings=None,
         cache_addr=None,
+        effective_length: Optional[torch.Tensor] = None,
         **kwargs,
     ):
         input_shape = hidden_states.shape[:-1]
@@ -310,7 +312,7 @@ class Qwen3_5MoeAttention(nn.Module):
         gate = last_dim_slice(q_gate, self.head_dim, self.head_dim)
         gate = gate.reshape(*input_shape, -1)  # [B, S, num_heads * head_dim]
 
-        if (len(input_shape) == 2 and input_shape[0] == 1 and input_shape[1] in (64, 128, 256)
+        if (len(input_shape) == 2 and input_shape[0] == 1 and input_shape[1] in (1, 64, 128, 256)
                 and self.num_heads == 16 and self.num_key_value_heads == 2
                 and self.head_dim == 256 and hidden_states.dtype == torch.float16):
             query_states = self.q_norm(query_states.view(hidden_shape))
@@ -343,19 +345,20 @@ class Qwen3_5MoeAttention(nn.Module):
         value_states = ops.paged_update(past_key_values[1], value_update, target_block, cache_offset).to(query_states.device)
 
         present_key_value = (key_states, value_states)
-        attention_mask = attention_mask.to(torch.float16)
 
         k2 = key_states
         v2 = value_states
 
-        if rows in (64, 128, 256) and isinstance(self.o_proj, QLinear):
-            o_codes, o_scales = prefill_paged_gqa_gate_quant(
-                query_states, k2, v2, attention_mask, self.block_table, allQLen, gate.half().contiguous()
-            )
-            attn_output = self.o_proj.project(o_codes, o_scales, (*input_shape, 4096))
-            return attn_output, None, present_key_value
         if rows in (64, 128, 256):
-            attn_output = prefill_paged_gqa(query_states, k2, v2, attention_mask, self.block_table, allQLen)
+            if effective_length is None:
+                effective_length = torch.full((1,), rows, dtype=torch.int16, device=query_states.device)
+            if isinstance(self.o_proj, QLinear):
+                o_codes, o_scales = prefill_paged_gqa_gate_quant(
+                    query_states, k2, v2, self.block_table, allQLen, effective_length, gate.half().contiguous()
+                )
+                attn_output = self.o_proj.project(o_codes, o_scales, (*input_shape, 4096))
+                return attn_output, None, present_key_value
+            attn_output = prefill_paged_gqa(query_states, k2, v2, self.block_table, allQLen, effective_length)
             attn_output = attn_output.reshape(*input_shape, -1)
         else:
             query_states = query_states.transpose(1, 2)
@@ -381,7 +384,6 @@ class Qwen3_5MoeAttention(nn.Module):
                 'input_layout': 'BNSD',
                 'scale_value': self.scaling,
                 'inner_precise': 2,
-                'atten_mask': attention_mask,
             }
             if export_flag:
                 attn_params['pse_shift'] = allQLen
@@ -1151,6 +1153,7 @@ class Qwen3_5MoeDecoderLayer(nn.Module):
                 prepared=attn_prepared,
                 position_embeddings=position_embeddings,
                 cache_addr=cache_addr,
+                effective_length=effective_length,
                 **kwargs,
             )
 

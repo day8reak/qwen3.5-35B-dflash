@@ -104,8 +104,7 @@ def load_npu_model(model_path, device, dtype, variant='nz', layer_num=None,
 
     # Load config manually
     text_config = _load_text_config(model_path)
-    # breakpoint()
-    text_config.kv_cache_max_len = 2048
+    text_config.kv_cache_max_len = int(os.environ.get('KV_CACHE_MAX_LEN', '2048'))
     text_config.mode_quant_enable = quant_enable
     text_config.pseudo_quant_enable = pseudo_quant
 

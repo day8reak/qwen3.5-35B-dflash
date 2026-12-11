@@ -15,8 +15,8 @@ static std::vector<int32_t> ReadPrompt(const char* path)
 {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     const auto size = file.tellg();
-    if (size <= 0 || size % sizeof(int32_t) || size > model::kContext * sizeof(int32_t))
-        throw std::invalid_argument("Expected 1..2048 little-endian int32 token IDs");
+    if (size <= 0 || size % sizeof(int32_t) || size > 131072 * static_cast<std::streamoff>(sizeof(int32_t)))
+        throw std::invalid_argument("Expected 1..131072 little-endian int32 token IDs");
     std::vector<int32_t> ids(static_cast<std::size_t>(size) / sizeof(int32_t));
     file.seekg(0);
     if (!file.read(reinterpret_cast<char*>(ids.data()), size)) throw std::runtime_error("Cannot read prompt");
@@ -37,7 +37,7 @@ int main(int argc, char** argv)
         std::size_t parsed = 0;
         const int count = std::stoi(requested, &parsed);
         if (count < 1 || parsed != requested.size()) throw std::invalid_argument("Invalid max-new-tokens");
-        const auto limit = std::min<std::size_t>(count, model::kContext - prompt.size() + 1);
+        std::size_t limit = static_cast<std::size_t>(count);
         lm::Sampler sampler(model::kVocabulary);
         lm::SamplingParams greedy;
         std::vector<lm::TokenId> output;
@@ -48,23 +48,29 @@ int main(int argc, char** argv)
                 throw std::runtime_error("Cannot sample logits");
             output.push_back(token);
             std::cout << "TOKEN " << token << std::endl;
-            return output.size() == limit || token == 248044 || token == 248046;
+            return output.size() >= limit || token == 248044 || token == 248046;
         };
 
         {
             model::TargetGraph prefill(argv[1], argv[2], model::kAutoRows, state);
+            if (prompt.size() > static_cast<std::size_t>(prefill.Context()))
+                throw std::invalid_argument("Prompt exceeds Prefill context length");
+            limit = std::min<std::size_t>(count, static_cast<std::size_t>(prefill.Context()) - prompt.size() + 1);
             const std::size_t width = static_cast<std::size_t>(prefill.Rows());
             for (std::size_t offset = 0; offset < prompt.size(); offset += width) {
                 const int valid = static_cast<int>(std::min<std::size_t>(width, prompt.size() - offset));
-                prefill.Forward(prompt.data() + offset, valid);
+                const bool last_chunk = (offset + static_cast<std::size_t>(valid) >= prompt.size());
+                prefill.Forward(prompt.data() + offset, valid, 1, last_chunk);
             }
             if (sample(prefill)) return 0;
         }
         model::TargetGraph decode(argv[3], argv[4], 1, state);
-        do {
+        limit = std::min<std::size_t>(limit, static_cast<std::size_t>(decode.Context()) - prompt.size() + 1);
+        while (output.size() < limit) {
             const auto next_input = static_cast<int32_t>(output.back());
             decode.Forward(&next_input, 1);
-        } while (!sample(decode));
+            if (sample(decode)) break;
+        }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

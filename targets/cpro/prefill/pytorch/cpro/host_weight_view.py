@@ -22,7 +22,7 @@ def load_owner(model_path,device,dtype,variant='cpro',layer_num=None,start_layer
     source=import_module('models.export_model_wrapper_qwen3_5_moe')
     model_type=import_module('models.modeling_qwen3_5_moe_hiai_'+variant).Qwen3_5MoeForCausalLM
     cfg=source._load_text_config(model_path)
-    cfg.kv_cache_max_len=2048
+    cfg.kv_cache_max_len=int(os.environ.get('KV_CACHE_MAX_LEN','2048'))
     cfg.mode_quant_enable=True
     cfg.pseudo_quant_enable=False
     original=torch.nn.Module.register_parameter

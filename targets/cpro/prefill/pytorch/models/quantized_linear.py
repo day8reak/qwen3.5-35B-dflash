@@ -32,9 +32,9 @@ class QLinear(nn.Module):
 
 
 def prepare_prefill_projections(x, *layers):
-    """Share one set of token scales among quantized projections of the same T64/T128/T256 rows."""
+    """Share one set of token scales among quantized projections of the same T1/T64/T128/T256 rows."""
     rows = x.numel() // x.shape[-1]
-    if rows in (64, 128, 256) and all(isinstance(layer, QLinear) for layer in layers):
+    if rows in (1, 64, 128, 256) and all(isinstance(layer, QLinear) for layer in layers):
         return ops.dynamic_quant(x.reshape(rows, x.shape[-1]).half())
     return None
 

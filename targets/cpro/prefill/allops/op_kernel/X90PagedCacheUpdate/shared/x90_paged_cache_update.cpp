@@ -83,35 +83,42 @@ __aicore__ inline void CacheUpdateKernel::Init(GM_ADDR input, GM_ADDR updates, G
 
     outputG.SetGlobalBuffer((__gm__ half *)input_ref);
 
-    // A functional cache output may have a different physical buffer from its input.
-    // Copy its complete physical contents before applying the original row updates.
-    if (input != input_ref) {
-        // Double-buffer 48 KiB x 2 = 96 KiB to saturate LPDDR copy bandwidth.
-        constexpr uint32_t chunk = 24576;
-        TBuf<TPosition::VECIN> staging;
-        pipe->InitBuffer(staging, 2 * chunk * sizeof(half));
-        LocalTensor<half> base = staging.Get<half>();
-        LocalTensor<half> tile[2] = {base[0], base[chunk]};
-        const uint64_t count = static_cast<uint64_t>(input_dim0) * input_dim1 * input_dim2 * input_dim3;
-        SetFlag<HardEvent::MTE3_MTE2>(0);
-        SetFlag<HardEvent::MTE3_MTE2>(1);
-        uint32_t step = 0;
-        for (uint64_t offset = 0; offset < count; offset += chunk, ++step) {
-            const uint32_t slot = step & 1;
-            const uint32_t len = static_cast<uint32_t>((count - offset) < chunk ? (count - offset) : chunk);
-            WaitFlag<HardEvent::MTE3_MTE2>(slot);
-            DataCopy(tile[slot], inputG[offset], len);
-            SetFlag<HardEvent::MTE2_MTE3>(slot);
-            WaitFlag<HardEvent::MTE2_MTE3>(slot);
-            DataCopy(outputG[offset], tile[slot], len);
-            SetFlag<HardEvent::MTE3_MTE2>(slot);
-        }
-        WaitFlag<HardEvent::MTE3_MTE2>(0);
-        WaitFlag<HardEvent::MTE3_MTE2>(1);
-    }
-
     target_block = targetBlockG.GetValue(0);
     offset_in_block = offsetInBlockG.GetValue(0);
+
+    // A functional cache output may have a different physical buffer from its input.
+    // Copy ONLY live prefix pages [0 .. live_pages) before applying the new row updates!
+    // When input == input_ref (single-bank in-place KV), zero bytes are copied.
+    if (input != input_ref) {
+        const uint32_t live_pages = (target_block < input_dim0)
+            ? (target_block + (offset_in_block > 0U ? 1U : 0U))
+            : input_dim0;
+        const uint32_t copy_pages = (live_pages < input_dim0) ? live_pages : input_dim0;
+        if (copy_pages > 0U) {
+            // Double-buffer 48 KiB x 2 = 96 KiB to saturate LPDDR copy bandwidth.
+            constexpr uint32_t chunk = 24576;
+            TBuf<TPosition::VECIN> staging;
+            pipe->InitBuffer(staging, 2 * chunk * sizeof(half));
+            LocalTensor<half> base = staging.Get<half>();
+            LocalTensor<half> tile[2] = {base[0], base[chunk]};
+            const uint64_t count = static_cast<uint64_t>(copy_pages) * input_dim1 * input_dim2 * input_dim3;
+            SetFlag<HardEvent::MTE3_MTE2>(0);
+            SetFlag<HardEvent::MTE3_MTE2>(1);
+            uint32_t step = 0;
+            for (uint64_t offset = 0; offset < count; offset += chunk, ++step) {
+                const uint32_t slot = step & 1;
+                const uint32_t len = static_cast<uint32_t>((count - offset) < chunk ? (count - offset) : chunk);
+                WaitFlag<HardEvent::MTE3_MTE2>(slot);
+                DataCopy(tile[slot], inputG[offset], len);
+                SetFlag<HardEvent::MTE2_MTE3>(slot);
+                WaitFlag<HardEvent::MTE2_MTE3>(slot);
+                DataCopy(outputG[offset], tile[slot], len);
+                SetFlag<HardEvent::MTE3_MTE2>(slot);
+            }
+            WaitFlag<HardEvent::MTE3_MTE2>(0);
+            WaitFlag<HardEvent::MTE3_MTE2>(1);
+        }
+    }
 }
 
 __aicore__ inline void CacheUpdateKernel::Process()
@@ -137,7 +144,7 @@ __aicore__ inline void CacheUpdateKernel::Process()
             uint32_t buf_idx = idx % 2;
             uint32_t seq_idx = (offset_in_block + idx) % input_dim2;
             uint32_t batch_idx = (target_block + (offset_in_block + idx) / input_dim2) % input_dim0;
-            uint32_t in_off = batch_idx * input_dim1 * input_dim2 * input_dim3 + seq_idx * input_dim3;
+            uint64_t in_off = static_cast<uint64_t>(batch_idx) * input_dim1 * input_dim2 * input_dim3 + seq_idx * input_dim3;
 
             WaitFlag<HardEvent::MTE2_MTE3>(buf_idx);
             // DataCopy(inputG[in_off], ubBuf[buf_idx], params);

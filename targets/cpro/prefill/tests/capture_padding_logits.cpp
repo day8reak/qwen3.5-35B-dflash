@@ -42,7 +42,8 @@ int main(int argc, char** argv)
             const std::size_t width = static_cast<std::size_t>(prefill.Rows());
             for (std::size_t off = 0; off < prompt.size(); off += width) {
                 const int valid = static_cast<int>(std::min<std::size_t>(width, prompt.size() - off));
-                prefill.Forward(prompt.data() + off, valid, pad);
+                const bool last_chunk = (off + static_cast<std::size_t>(valid) >= prompt.size());
+                prefill.Forward(prompt.data() + off, valid, pad, last_chunk);
             }
             capture(prefill);
         }

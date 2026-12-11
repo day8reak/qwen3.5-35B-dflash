@@ -11,7 +11,7 @@ Everything needed to deploy and reproduce real-board accuracy/latency measuremen
 1. **Compiled OMC Models & External Weight Sidecars**
    - Full-layer Prefill OMCs for all delivered chunk widths (e.g., `T64`, `T128`, `T256`) + `T1` Decode OMC (+ Draft/Verify OMCs if speculative decoding is included).
    - Explicit mapping table linking each `.omc` to its exact `weight/SubGraph_*.weight` directory, byte size, and SHA-256 (explicitly note when multiple widths share one identical weight file).
-   - Attached `audit.json` proving `missing_count == 0`, `kernel_mismatches == 0`, `ok_fc_refs == total_fc_refs`, `raw_var_args == 0`, and compiler/GE library provenance (`sha256` + live `/proc/maps`).
+   - Attached `audit.json` / `build.json` proving `missing_count == 0`, `kernel_mismatches == 0`, `ok_fc_refs == total_fc_refs`, `raw_var_args == 0`, `io_offsets_ge_4gib == 0`, and compiler/GE library provenance (`sha256` + live `/proc/maps`).
 2. **Inference Engine Patch (`cann-local-lm`, Optional) & Stock Reproducibility**
    - **Zero-patch stock reproducibility target**: the delivery bundle MUST be directly reproducible by any third party who only has **stock upstream `cann-local-lm`** — no hidden scripts, no custom engine forks, no workstation-specific paths or device serial numbers.
    - Explicitly label in every board test report whether measurements used a **bare executor** or the **full request pipeline**.
@@ -50,7 +50,7 @@ Everything needed to reproduce `PyTorch → TorchAir AIR → ATC/OMG OMC` cleanl
 Before publishing any release zip/tarball:
 1. Unzip the package into a brand-new temporary directory (`/tmp/smoke_pkg_check`).
 2. Verify `SHA256SUMS` (`sha256sum -c SHA256SUMS`).
-3. Run `allops/build_vendor.sh` directly from the unzipped directory (using `phase_sources.py`) and confirm it compiles **every active op family** with exit code `0` — proving zero missing headers, zero broken relative paths, and zero stale op references.
+3. Run `allops/build_vendor.sh` directly from the unzipped directory (using `phase_sources.py`) for **every shipped phase** (e.g., both `prefill` and `decode`) and confirm it compiles **every active op family** with exit code `0` — proving zero missing headers, zero broken relative paths, and zero stale op references.
 4. Remove `/tmp/smoke_pkg_check` afterward.
 
 ---
@@ -68,7 +68,7 @@ Before publishing any release zip/tarball:
 ## 4. Pre-Release Gate Checklist
 
 - [ ] **4L Multi-Pass Determinism**: `>= 3–5×` repeats on full chunk (`1024tok`) and tail (`pad65`, `pad=1` & `pad=33`), all logits + states `bit_equal=True, max_abs=0`; `pad=1 == pad=33` on logits + states + valid KV; cross-width `T64 == T128 == T256` bit-equal.
-- [ ] **Full-Model Compilation & Audit**: fresh source vendor → full-layer export → ATC with verified GE `.so` → `missing=0, mismatches=0, fc_ok==total, raw_var=0`.
+- [ ] **Full-Model Compilation & Audit**: fresh source vendor → full-layer export → ATC with verified GE `.so` → `missing=0, mismatches=0, fc_ok==total, raw_var=0, io_offsets_ge_4gib=0`.
 - [ ] **Full-Model Real-Board Acceptance**: power mode locked before & after, profiling OFF, `>= 3` passes deterministic 200-token decode, `>= 3×` repeat `pad65` bit-exact FP32 logits, `pad1 == pad33`, `top1` accuracy vs reference, memory telemetry, separate `.prof` table, zero regressions across all supported widths.
 - [ ] **Stock `cann-local-lm` End-to-End Reproducibility**: anyone with stock upstream `cann-local-lm` (at the documented commit) can compile `runtime/` via `CMakeLists.txt` and run model + external weight loading, Prefill → Decode state handoff, and greedy generation using only the delivered bundle & README commands (zero hardcoded local paths/SNs).
 - [ ] **Clean Packaging & Smoke Test**: `SHA256SUMS` verified, unzipped `build_vendor.sh` smoke test passed, no `.omc`/`.weight` inside source zip, no `__pycache__`/`*.pyc`/dead ops in GitHub commit.
