@@ -13,3 +13,5 @@ description: 在蓝区 CPro / KirinX90 上接入 Qwen3.5-35B-A3B 的完整 DFlas
 4. **在蓝区独立验收。** 从 0 接受、部分接受、全接受、EOS、输出预算尾块和跨缓存页开始。逐步比对普通 Target 的 token、八层特征、卷积与递归状态、有效和未写 KV 区。遇到分歧时固定相同输入历史，定位首个偏离的层、行和状态。正式测量用关闭 profiling 的 `cann-local-lm`，1,024 个有效输入、200 个实际输出，单列首字、首末 token 吞吐、峰值内存与完整回答。自写 runner 的设备 trace 用来定位算子。
 
 310P3 的核数、片上容量、DDK、量化布局和调度随平台改变。移到 X90 时，按本机编译器、真实张量及权重重建候选，对同一板卡、相同数据和性能档交替测量。每条收益注明芯片、checkpoint、输入行数、缓存长度、测量边界和验证结果。
+
+X90 CPro 上 40 层 Verify 与 6 层 Draft 的算子融合、W8A8 Draft、单图 `commit_gdn30`、`2×20L` 分片编译、真机硬件同步规范（3 槽环形缓冲、`V_MTE1` 同步、op cache tiling 失效规则）及实测台账详见 [Verify + Draft vopt6 深度优化与真机踩坑手册](references/verify-draft-vopt6-playbook.md)。

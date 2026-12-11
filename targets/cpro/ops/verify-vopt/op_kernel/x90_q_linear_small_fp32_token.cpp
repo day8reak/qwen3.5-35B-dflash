@@ -2,21 +2,18 @@
 using namespace AscendC;
 
 namespace {
-// Silicon-safe, bit-exact L1-staged pipelined W4A8 linear for small T=16 projections.
-// Uses GM->L1(B1)->L0B(B2) + K=256 Cube mad_s8s4 + HardEvent::M_MTE1(4,5) (never 0,1,2 or EVENT_ID7).
-// Eliminates the N=32 direct GM->L0B non-determinism bug that corrupted GDN in_proj_b (beta).
-template<uint32_t K, uint32_t N, uint32_t W>
-class SmallProjT16Safe {
-    static constexpr uint32_t M = 16;
+// Silicon-safe, bit-exact L1-staged pipelined W4A8 linear supporting M=16 AND M=8 (ZERO LocalTensor arrays!).
+template<uint32_t M, uint32_t K, uint32_t N, uint32_t W>
+class SmallProjSafe {
     static constexpr uint32_t G = K / 256;
     static constexpr uint32_t Rows = 8;
-    static constexpr uint32_t Chunks = M / Rows; // 2
+    static constexpr uint32_t Chunks = M / Rows; // 2 for M=16, 1 for M=8
     static constexpr uint32_t NumTiles = N / W;
     static constexpr uint32_t dotElems = G * Rows * W;
     static constexpr uint32_t shElems = G * W;
     static constexpr uint32_t outElems = Rows * W;
     static constexpr uint32_t ubBytes = 2 * dotElems * sizeof(int32_t) + 3 * shElems * sizeof(half)
-                                      + 2 * outElems * sizeof(half) + M * sizeof(float);
+                                      + 2 * outElems * sizeof(half) + 16 * sizeof(float);
     static_assert(ubBytes <= 128 * 1024, "KirinX90 UB capacity 128 KiB");
 
     TBuf<TPosition::A1> lhs, relay;
@@ -33,7 +30,7 @@ class SmallProjT16Safe {
     __aicore__ inline void StageA() {
         auto a = lhs.template Get<int8_t>();
         Nd2NzParams p{};
-        p.ndNum = 1; p.nValue = 16; p.dValue = 256; p.srcDValue = K;
+        p.ndNum = 1; p.nValue = M; p.dValue = 256; p.srcDValue = K;
         p.dstNzC0Stride = 16; p.dstNzNStride = 1;
         for (uint32_t g = 0; g < G; ++g) {
             DataCopy(a[g * 4096], x[g * 256], p);
@@ -42,13 +39,16 @@ class SmallProjT16Safe {
     }
 
     __aicore__ inline void ReduceChunk(uint32_t prevSlot, uint32_t prevShSlot, uint32_t prevCol,
-                                       uint32_t chunkIdx, LocalTensor<int32_t> relBase,
-                                       LocalTensor<int32_t> (&dot)[2], LocalTensor<half> (&sh)[3],
-                                       LocalTensor<half> (&out)[2], LocalTensor<float> tok) {
+                                       uint32_t chunkIdx, LocalTensor<int32_t>& relBase,
+                                       LocalTensor<int32_t>& dotBase, LocalTensor<half>& shBase,
+                                       LocalTensor<half>& outBase, LocalTensor<float>& tok) {
         const uint32_t vSlot = chunkIdx & 1;
         const uint32_t row = chunkIdx * Rows;
+        auto dotDst = dotBase[vSlot * dotElems];
+        auto outDst = outBase[vSlot * outElems];
+
         WaitFlag<HardEvent::V_MTE1>(vSlot);
-        DataCopy(dot[vSlot], relBase[(prevSlot * G * M + row) * W],
+        DataCopy(dotDst, relBase[(prevSlot * G * M + row) * W],
                  DataCopyParams{static_cast<uint16_t>(G), static_cast<uint16_t>(Rows * W / 8),
                                 static_cast<uint16_t>((M - Rows) * W / 8), 0});
         SetFlag<HardEvent::MTE1_V>(vSlot);
@@ -56,10 +56,10 @@ class SmallProjT16Safe {
         if (chunkIdx == 0) WaitFlag<HardEvent::MTE2_V>(2 + prevShSlot);
         WaitFlag<HardEvent::MTE3_V>(vSlot);
 
-        auto dp = (__ubuf__ int32_t*)dot[vSlot].GetPhyAddr();
-        auto sp = (__ubuf__ half*)sh[prevShSlot].GetPhyAddr();
+        auto dp = (__ubuf__ int32_t*)dotDst.GetPhyAddr();
+        auto sp = (__ubuf__ half*)shBase[prevShSlot * shElems].GetPhyAddr();
         auto tp = (__ubuf__ float*)tok[row].GetPhyAddr();
-        auto hp = (__ubuf__ half*)out[vSlot].GetPhyAddr();
+        auto hp = (__ubuf__ half*)outDst.GetPhyAddr();
         __VEC_SCOPE__ {
             uint32_t rem = W < 64 ? W : 64;
             auto mask = Reg::UpdateMask<float>(rem);
@@ -79,21 +79,21 @@ class SmallProjT16Safe {
                     Reg::RegTensor<float> s, term, sum, token;
                     Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hs, sp + j);
                     Reg::Cast<float, half, h2f>(s, hs, mask);
-                    Reg::DataCopy(d, dp + rr * W + j);
+                    Reg::DataCopy(d, dp + rr * W16 + j);
                     Reg::Cast<float, int32_t, i2f>(term, d, mask);
                     Reg::Mul(sum, term, s, mask);
                     #pragma unroll
                     for (uint16_t g = 1; g < G16; ++g) {
-                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hs, sp + g * W + j);
+                        Reg::DataCopy<half, Reg::LoadDist::DIST_UNPACK_B16>(hs, sp + g * W16 + j);
                         Reg::Cast<float, half, h2f>(s, hs, mask);
-                        Reg::DataCopy(d, dp + (g * Rows + rr) * W + j);
+                        Reg::DataCopy(d, dp + (g * Rows16 + rr) * W16 + j);
                         Reg::Cast<float, int32_t, i2f>(term, d, mask);
                         Reg::MulAddDst(sum, term, s, mask);
                     }
                     Reg::DataCopy<float, Reg::LoadDist::DIST_BRC_B32>(token, tp + rr);
                     Reg::Mul(sum, sum, token, mask);
                     Reg::Cast<half, float, f2h>(packed, sum, mask);
-                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hp + rr * W + j, packed, mask);
+                    Reg::DataCopy<half, Reg::StoreDist::DIST_PACK_B32>(hp + rr * W16 + j, packed, mask);
                 }
             }
         }
@@ -101,12 +101,12 @@ class SmallProjT16Safe {
         if (chunkIdx == Chunks - 1) SetFlag<HardEvent::V_MTE2>(2 + prevShSlot);
         SetFlag<HardEvent::V_MTE3>(vSlot);
         WaitFlag<HardEvent::V_MTE3>(vSlot);
-        DataCopy(y[static_cast<uint64_t>(row) * N + prevCol], out[vSlot],
+        DataCopy(y[static_cast<uint64_t>(row) * N + prevCol], outDst,
                  DataCopyParams{Rows, static_cast<uint16_t>(W / 16), 0, static_cast<uint16_t>((N - W) / 16)});
         SetFlag<HardEvent::MTE3_V>(vSlot);
     }
 
-    __aicore__ inline void FetchTile(uint32_t tIdx, LocalTensor<uint8_t> w1Base, LocalTensor<half> (&sh)[3]) {
+    __aicore__ inline void FetchTile(uint32_t tIdx, LocalTensor<uint8_t>& w1Base, LocalTensor<half>& shBase) {
         const uint32_t tSlot = NumTiles > 1 ? (tIdx & 1) : 0;
         const uint32_t shSlot = tIdx % 3;
         const uint32_t col = tIdx * W;
@@ -116,7 +116,7 @@ class SmallProjT16Safe {
                                 static_cast<uint16_t>(N - W), 0});
         SetFlag<HardEvent::MTE2_MTE1>(tSlot);
         WaitFlag<HardEvent::V_MTE2>(2 + shSlot);
-        DataCopy(sh[shSlot], sg[col],
+        DataCopy(shBase[shSlot * shElems], sg[col],
                  DataCopyParams{static_cast<uint16_t>(G), static_cast<uint16_t>(W / 16),
                                 static_cast<uint16_t>((N - W) / 16), 0});
         SetFlag<HardEvent::MTE2_V>(2 + shSlot);
@@ -131,20 +131,17 @@ public:
         y.SetGlobalBuffer((__gm__ half*)yy);
 
         TPipe p;
-        p.InitBuffer(lhs, M * K);
+        p.InitBuffer(lhs, 16 * K);
         p.InitBuffer(rhs, (NumTiles > 1 ? 2 : 1) * K * W / 2);
         p.InitBuffer(relay, (NumTiles > 1 ? 2 : 1) * G * M * W * 4);
         p.InitBuffer(a0, 2 * 4096);
         p.InitBuffer(b0, 2 * 128 * W);
-        p.InitBuffer(c0, 2 * M * W * 4);
+        p.InitBuffer(c0, 2 * 16 * W * 4);
         p.InitBuffer(work, ubBytes);
 
-        auto ubInt = work.template Get<int32_t>();
-        LocalTensor<int32_t> dot[2] = {ubInt[0], ubInt[dotElems]};
-        auto shBase = ubInt[2 * dotElems].template ReinterpretCast<half>();
-        LocalTensor<half> sh[3] = {shBase[0], shBase[shElems], shBase[2 * shElems]};
+        auto dotBase = work.template Get<int32_t>();
+        auto shBase = dotBase[2 * dotElems].template ReinterpretCast<half>();
         auto outBase = shBase[3 * shElems];
-        LocalTensor<half> out[2] = {outBase[0], outBase[outElems]};
         auto tok = outBase[2 * outElems].template ReinterpretCast<float>();
 
         DataCopy(tok, ts, M);
@@ -174,12 +171,12 @@ public:
         SetFlag<HardEvent::MTE3_V>(1);
 
         FixpipeParamsV220 fp{};
-        fp.mSize = M; fp.nSize = W; fp.srcStride = M; fp.dstStride = W; fp.quantPre = QuantMode_t::NoQuant;
+        fp.mSize = M; fp.nSize = W; fp.srcStride = 16; fp.dstStride = W; fp.quantPre = QuantMode_t::NoQuant;
 
-        FetchTile(0, w1Base, sh);
+        FetchTile(0, w1Base, shBase);
         for (uint32_t tIdx = 0; tIdx < NumTiles; ++tIdx) {
             const uint32_t tSlot = NumTiles > 1 ? (tIdx & 1) : 0;
-            if (tIdx + 1 < NumTiles) FetchTile(tIdx + 1, w1Base, sh);
+            if (tIdx + 1 < NumTiles) FetchTile(tIdx + 1, w1Base, shBase);
             const bool hasPrev = tIdx > 0;
             const uint32_t prevSlot = (tIdx - 1) & 1;
             const uint32_t prevShSlot = (tIdx - 1) % 3;
@@ -201,21 +198,21 @@ public:
 
                 WaitFlag<HardEvent::FIX_M>(4 + gSlot);
                 WaitFlag<HardEvent::MTE1_M>(4 + gSlot);
-                mad_s8s4((__cc__ int32_t*)ccBase[gSlot * M * W].GetPhyAddr(),
+                mad_s8s4((__cc__ int32_t*)ccBase[gSlot * 16 * W].GetPhyAddr(),
                          (__ca__ int8_t*)caBase[gSlot * 4096].GetPhyAddr(),
                          (__cb__ void*)cbBase[gSlot * 128 * W].GetPhyAddr(),
-                         0, M, 256, W, 0, false, false, true);
+                         0, 16, 256, W, 0, false, false, true);
                 SetFlag<HardEvent::M_MTE1>(4 + gSlot);
                 SetFlag<HardEvent::M_FIX>(4 + gSlot);
 
                 WaitFlag<HardEvent::M_FIX>(4 + gSlot);
-                Fixpipe<int32_t, int32_t, CFG_ROW_MAJOR>(relBase[(tSlot * G + g) * M * W], ccBase[gSlot * M * W], fp);
+                Fixpipe<int32_t, int32_t, CFG_ROW_MAJOR>(relBase[(tSlot * G + g) * M * W], ccBase[gSlot * 16 * W], fp);
                 SetFlag<HardEvent::FIX_M>(4 + gSlot);
 
                 if (hasPrev) {
                     const uint32_t target = ((g + 1) * Chunks) / G;
                     while (nextChunk < target) {
-                        ReduceChunk(prevSlot, prevShSlot, prevCol, nextChunk, relBase, dot, sh, out, tok);
+                        ReduceChunk(prevSlot, prevShSlot, prevCol, nextChunk, relBase, dotBase, shBase, outBase, tok);
                         ++nextChunk;
                     }
                 }
@@ -230,7 +227,7 @@ public:
             const uint32_t lastCol = lastIdx * W;
             WaitFlag<HardEvent::FIX_MTE1>(lastSlot);
             for (uint32_t c = 0; c < Chunks; ++c) {
-                ReduceChunk(lastSlot, lastShSlot, lastCol, c, relBase, dot, sh, out, tok);
+                ReduceChunk(lastSlot, lastShSlot, lastCol, c, relBase, dotBase, shBase, outBase, tok);
             }
             SetFlag<HardEvent::MTE1_FIX>(lastSlot);
         }
@@ -253,19 +250,28 @@ public:
         PipeBarrier<PIPE_ALL>();
     }
 };
+
+template<uint32_t M>
+__aicore__ inline void DispatchSmallToken(uint32_t k, uint32_t n, GM_ADDR x, GM_ADDR w, GM_ADDR s, GM_ADDR tok, GM_ADDR y) {
+    if (k == 2048 && n == 32) {
+        SmallProjSafe<M, 2048, 32, 32> op; op.Run(x, w, s, tok, y);
+    } else if (k == 2048 && n == 256) {
+        SmallProjSafe<M, 2048, 256, 128> op; op.Run(x, w, s, tok, y);
+    } else if (k == 2048 && n == 512) {
+        SmallProjSafe<M, 2048, 512, 128> op; op.Run(x, w, s, tok, y);
+    } else if (k == 512 && n == 2048) {
+        SmallProjSafe<M, 512, 2048, 128> op; op.Run(x, w, s, tok, y);
+    }
+}
 } // namespace
 
 extern "C" __global__ __aicore__ void x90_q_linear_small_fp32_token(
     GM_ADDR x, GM_ADDR w, GM_ADDR s, GM_ADDR tok, GM_ADDR y, GM_ADDR workspace, GM_ADDR tiling) {
     (void)workspace;
     GET_TILING_DATA(t, tiling);
-    if (t.k == 2048 && t.n == 32) {
-        SmallProjT16Safe<2048, 32, 32> op; op.Run(x, w, s, tok, y);
-    } else if (t.k == 2048 && t.n == 256) {
-        SmallProjT16Safe<2048, 256, 128> op; op.Run(x, w, s, tok, y);
-    } else if (t.k == 2048 && t.n == 512) {
-        SmallProjT16Safe<2048, 512, 128> op; op.Run(x, w, s, tok, y);
-    } else if (t.k == 512 && t.n == 2048) {
-        SmallProjT16Safe<512, 2048, 128> op; op.Run(x, w, s, tok, y);
+    if (t.rows == 8) {
+        DispatchSmallToken<8>(t.k, t.n, x, w, s, tok, y);
+    } else {
+        DispatchSmallToken<16>(t.k, t.n, x, w, s, tok, y);
     }
 }

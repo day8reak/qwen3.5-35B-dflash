@@ -284,6 +284,21 @@ void BuildT16Mask(float* mask, int32_t start, int32_t valid) {
     }
 }
 
+void BuildVerifyMaskFP16(uint16_t* mask, int win, int32_t start, int32_t valid) {
+    constexpr uint16_t kZeroH = 0x0000u;
+    constexpr uint16_t kNegMaxH = 0xfbffu; // -65504.0h (matches float(-1e9f).half())
+    for (int r = 0; r < win; r++) {
+        uint16_t* row = mask + static_cast<size_t>(r) * kContext;
+        if (r < valid) {
+            int32_t attended = std::min(start + r + 1, kContext);
+            std::fill_n(row, attended, kZeroH);
+            std::fill(row + attended, row + kContext, kNegMaxH);
+        } else {
+            std::fill_n(row, kContext, kNegMaxH);
+        }
+    }
+}
+
 void BuildDraftRope(uint16_t* cos_tbl, uint16_t* sin_tbl, int max_pos = kContext + 32) {
     double freq[64];
     for (int i = 0; i < 64; i++) freq[i] = 1.0 / std::pow(10000000.0, (2.0 * i) / 128.0);
@@ -500,6 +515,10 @@ struct StagedT64Prefill {
 // =========================================================================
 // Stage 3: 40L T16 Verify Bundle (vopt5-fast + Chunk4 commit_gdn20 + 4-thread CPU KV/Conv)
 // =========================================================================
+inline bool IsEosToken(int32_t tok) {
+    return tok == 248046 || tok == 248044;
+}
+
 struct VerifyBreakdown {
     double embed_ms = 0.0;
     double blocks_ms = 0.0;
@@ -515,17 +534,26 @@ struct VerifyBreakdown {
 };
 
 struct StagedT16Verify {
-    bool single_40l = false;
+    int mode = 0; // 0=10x4L, 1=SINGLE_40L_OMC, 2=TWO_20L_OMC
+    int win = 16; // 16 or 8
+    bool mask_is_fp16 = false;
+    bool use_cm30 = false;
     LmModel full40;
+    LmModel half0, half1;
     LmModel embed16;
     LmModel blk[10];
     LmModel head16;
+    LmModel cm30[2];
     LmModel cm20[2][2];
     int commit_parity = 0;
 
     Tensor& StateTensor(int b, int s) {
-        return single_40l ? full40.inputs[5u + static_cast<size_t>(b) * 8u + static_cast<size_t>(s)]
-                          : blk[b].inputs[5u + static_cast<size_t>(s)];
+        if (mode == 2) {
+            return (b < 5) ? half0.inputs[5u + static_cast<size_t>(b) * 8u + static_cast<size_t>(s)]
+                           : half1.inputs[6u + static_cast<size_t>(b - 5) * 8u + static_cast<size_t>(s)];
+        }
+        return (mode == 1) ? full40.inputs[5u + static_cast<size_t>(b) * 8u + static_cast<size_t>(s)]
+                           : blk[b].inputs[5u + static_cast<size_t>(s)];
     }
 
     const Tensor& LegacyBundle(int b, size_t k) const {
@@ -533,77 +561,140 @@ struct StagedT16Verify {
         return blk[b].outputs[off + k];
     }
 
+    const Tensor& BundleTensor(int b, size_t sub) const {
+        if (mode == 2) {
+            return (b < 5) ? half0.outputs[5u + static_cast<size_t>(b) * 17u + sub]
+                           : half1.outputs[6u + static_cast<size_t>(b - 5) * 17u + sub];
+        }
+        return full40.outputs[10u + static_cast<size_t>(b) * 17u + sub];
+    }
+
     const Tensor& GdnProjTensor(int b, int l) const {
-        return single_40l ? full40.outputs[10u + static_cast<size_t>(b) * 17u + static_cast<size_t>(l) * 5u + 0u]
-                          : LegacyBundle(b, static_cast<size_t>(6 * l + 0));
+        return (mode != 0) ? BundleTensor(b, static_cast<size_t>(l) * 5u + 0u)
+                           : LegacyBundle(b, static_cast<size_t>(6 * l + 0));
     }
     const Tensor& GdnKTensor(int b, int l) const {
-        return single_40l ? full40.outputs[10u + static_cast<size_t>(b) * 17u + static_cast<size_t>(l) * 5u + 1u]
-                          : LegacyBundle(b, static_cast<size_t>(6 * l + 1));
+        return (mode != 0) ? BundleTensor(b, static_cast<size_t>(l) * 5u + 1u)
+                           : LegacyBundle(b, static_cast<size_t>(6 * l + 1));
     }
     const Tensor& GdnDecayTensor(int b, int l) const {
-        return single_40l ? full40.outputs[10u + static_cast<size_t>(b) * 17u + static_cast<size_t>(l) * 5u + 2u]
-                          : LegacyBundle(b, static_cast<size_t>(6 * l + 3));
+        return (mode != 0) ? BundleTensor(b, static_cast<size_t>(l) * 5u + 2u)
+                           : LegacyBundle(b, static_cast<size_t>(6 * l + 3));
     }
     const Tensor& GdnBetaTensor(int b, int l) const {
-        return single_40l ? full40.outputs[10u + static_cast<size_t>(b) * 17u + static_cast<size_t>(l) * 5u + 3u]
-                          : LegacyBundle(b, static_cast<size_t>(6 * l + 4));
+        return (mode != 0) ? BundleTensor(b, static_cast<size_t>(l) * 5u + 3u)
+                           : LegacyBundle(b, static_cast<size_t>(6 * l + 4));
     }
     const Tensor& GdnRanksTensor(int b, int l) const {
-        return single_40l ? full40.outputs[10u + static_cast<size_t>(b) * 17u + static_cast<size_t>(l) * 5u + 4u]
-                          : LegacyBundle(b, static_cast<size_t>(6 * l + 5));
+        return (mode != 0) ? BundleTensor(b, static_cast<size_t>(l) * 5u + 4u)
+                           : LegacyBundle(b, static_cast<size_t>(6 * l + 5));
     }
     const Tensor& AttnKTensor(int b) const {
-        return single_40l ? full40.outputs[10u + static_cast<size_t>(b) * 17u + 15u]
-                          : LegacyBundle(b, 18u);
+        return (mode != 0) ? BundleTensor(b, 15u) : LegacyBundle(b, 18u);
     }
     const Tensor& AttnVTensor(int b) const {
-        return single_40l ? full40.outputs[10u + static_cast<size_t>(b) * 17u + 16u]
-                          : LegacyBundle(b, 19u);
+        return (mode != 0) ? BundleTensor(b, 16u) : LegacyBundle(b, 19u);
+    }
+
+    static bool HasOmc(const std::string& p) {
+        struct stat st {};
+        return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
     }
 
     double Load(const std::string& root, const std::string& dir_prefix) {
         double total = 0.0;
+        const char* win_env = std::getenv("DFLASH_VERIFY_WINDOW");
+        int want_win = (win_env && *win_env) ? std::atoi(win_env) : 0;
+
+        std::string h0_16 = root + "/" + dir_prefix + "-t16_half0/t16_half0.omc";
+        std::string h1_16 = root + "/" + dir_prefix + "-t16_half1/t16_half1.omc";
+        std::string h0_8  = root + "/" + dir_prefix + "-t8_half0/t8_half0.omc";
+        std::string h1_8  = root + "/" + dir_prefix + "-t8_half1/t8_half1.omc";
         std::string full_dir = root + "/" + dir_prefix + "-t16_full40";
-        struct stat st_full {};
-        single_40l = (stat((full_dir + "/t16_full40.omc").c_str(), &st_full) == 0 && S_ISREG(st_full.st_mode));
 
-        if (single_40l) {
-            total += full40.Load(full_dir, "t16_full40");
-            Require(full40.inputs.size() == 85u && full40.outputs.size() == 180u,
-                    "t16_full40 I/O mismatch: in=" + std::to_string(full40.inputs.size())
-                    + " out=" + std::to_string(full40.outputs.size()));
-            std::printf("INFO verify_mode=SINGLE_40L_OMC (1x t16_full40.omc = embed16 + 40L + head16, 180 outputs)\n");
+        if ((want_win == 8 || (want_win == 0 && !HasOmc(h0_16))) && HasOmc(h0_8) && HasOmc(h1_8)) {
+            mode = 2; win = 8;
+        } else if ((want_win == 16 || want_win == 0) && HasOmc(h0_16) && HasOmc(h1_16)) {
+            mode = 2; win = 16;
+        } else if (HasOmc(full_dir + "/t16_full40.omc")) {
+            mode = 1; win = 16;
         } else {
-            total += embed16.Load(root + "/staged-embed16", "embed16");
-            Require(embed16.inputs.size() == 1 && embed16.outputs.size() == 1, "embed16 I/O");
-
-            const char* vhead_dir = std::getenv("DFLASH_VHEAD_DIR");
-            if (!vhead_dir || !*vhead_dir) vhead_dir = "vopt5-lm_head_accept16";
-            total += head16.Load(root + "/" + vhead_dir, "lm_head_accept16");
-            Require(head16.inputs.size() == 3 && head16.outputs.size() == 3, "head16 I/O");
+            mode = 0; win = 16;
         }
 
-        std::string cm_dir = root + "/vopt-commit_gdn20";
-        for (int h = 0; h < 2; h++) {
+        // PRELOAD commit OMC BEFORE Verify OMCs (uses contiguous ION while plenty is free!)
+        const char* cm_env = std::getenv("DFLASH_COMMIT_DIR");
+        std::string cm30_name = (win == 8) ? "commit_gdn30_t8" : "commit_gdn30";
+        std::string cm30_dir = (cm_env && *cm_env) ? (root + "/" + cm_env)
+                                                   : (root + "/" + dir_prefix + "-" + cm30_name);
+        if (!HasOmc(cm30_dir + "/" + cm30_name + ".omc")) {
+            cm30_dir = root + "/vopt6-" + cm30_name;
+        }
+        use_cm30 = HasOmc(cm30_dir + "/" + cm30_name + ".omc");
+
+        if (use_cm30) {
             for (int p = 0; p < 2; p++) {
-                total += cm20[h][p].Load(cm_dir, "commit_gdn20", /*alloc_io=*/false);
-                LmModel& cm = cm20[h][p];
-                Require(cm.in_descs.size() == 77 && cm.out_descs.size() == 15, "commit_gdn20 I/O");
+                total += cm30[p].Load(cm30_dir, cm30_name, /*alloc_io=*/false);
+                LmModel& cm = cm30[p];
+                Require(cm.in_descs.size() == 152u && cm.out_descs.size() == 30u, "commit_gdn30 I/O");
                 cm.inputs[0] = hiai::CreateNDTensorBuffer(cm.in_descs[0]);
                 cm.inputs[1] = hiai::CreateNDTensorBuffer(cm.in_descs[1]);
                 TensorZero(cm.inputs[1]);
                 if (p == 0) {
-                    for (size_t o = 0; o < 15; o++) {
+                    for (size_t o = 0; o < 30u; o++) {
                         cm.outputs[o] = hiai::CreateNDTensorBuffer(cm.out_descs[o]);
-                        Require(cm.outputs[o] && cm.outputs[o]->GetData(), "cm20 out alloc");
+                        Require(cm.outputs[o] && cm.outputs[o]->GetData(), "cm30 out alloc");
                     }
                 }
             }
+            std::printf("INFO verify_fast_commit=ENABLED (1x %s ping-pong + 4T CPU KV/Conv via cann-local-lm)\n", cm30_name.c_str());
+        } else {
+            std::string cm_dir = root + "/vopt-commit_gdn20";
+            for (int h = 0; h < 2; h++) {
+                for (int p = 0; p < 2; p++) {
+                    total += cm20[h][p].Load(cm_dir, "commit_gdn20", /*alloc_io=*/false);
+                    LmModel& cm = cm20[h][p];
+                    Require(cm.in_descs.size() == 77 && cm.out_descs.size() == 15, "commit_gdn20 I/O");
+                    cm.inputs[0] = hiai::CreateNDTensorBuffer(cm.in_descs[0]);
+                    cm.inputs[1] = hiai::CreateNDTensorBuffer(cm.in_descs[1]);
+                    TensorZero(cm.inputs[1]);
+                    if (p == 0) {
+                        for (size_t o = 0; o < 15; o++) {
+                            cm.outputs[o] = hiai::CreateNDTensorBuffer(cm.out_descs[o]);
+                            Require(cm.outputs[o] && cm.outputs[o]->GetData(), "cm20 out alloc");
+                        }
+                    }
+                }
+            }
+            std::printf("INFO verify_fast_commit=ENABLED (2x commit_gdn20 ping-pong + 4T CPU KV/Conv via cann-local-lm)\n");
         }
-        std::printf("INFO verify_fast_commit=ENABLED (2x commit_gdn20 ping-pong + 4T CPU KV/Conv via cann-local-lm)\n");
 
-        if (!single_40l) {
+        if (mode == 2) {
+            std::string n0 = "t" + std::to_string(win) + "_half0";
+            std::string n1 = "t" + std::to_string(win) + "_half1";
+            total += half0.Load(root + "/" + dir_prefix + "-" + n0, n0);
+            total += half1.Load(root + "/" + dir_prefix + "-" + n1, n1);
+            Require(half0.inputs.size() == 45u && half0.outputs.size() == 90u,
+                    "half0 I/O mismatch: in=" + std::to_string(half0.inputs.size()) + " out=" + std::to_string(half0.outputs.size()));
+            Require(half1.inputs.size() == 46u && half1.outputs.size() == 91u,
+                    "half1 I/O mismatch: in=" + std::to_string(half1.inputs.size()) + " out=" + std::to_string(half1.outputs.size()));
+            mask_is_fp16 = (half0.inputs[3]->GetSize() == static_cast<size_t>(win) * kContext * 2u);
+            std::printf("INFO verify_mode=TWO_20L_OMC (win=%d %s+%s mask=%s)\n",
+                        win, n0.c_str(), n1.c_str(), mask_is_fp16 ? "FP16" : "FP32");
+        } else if (mode == 1) {
+            total += full40.Load(full_dir, "t16_full40");
+            Require(full40.inputs.size() == 85u && full40.outputs.size() == 180u,
+                    "t16_full40 I/O mismatch: in=" + std::to_string(full40.inputs.size())
+                    + " out=" + std::to_string(full40.outputs.size()));
+            mask_is_fp16 = (full40.inputs[3]->GetSize() == 16u * kContext * 2u);
+            std::printf("INFO verify_mode=SINGLE_40L_OMC (1x t16_full40.omc = embed16 + 40L + head16, 180 outputs)\n");
+        } else {
+            total += embed16.Load(root + "/staged-embed16", "embed16");
+            Require(embed16.inputs.size() == 1 && embed16.outputs.size() == 1, "embed16 I/O");
+            const char* vhead_dir = std::getenv("DFLASH_VHEAD_DIR");
+            if (!vhead_dir || !*vhead_dir) vhead_dir = "vopt5-lm_head_accept16";
+            total += head16.Load(root + "/" + vhead_dir, "lm_head_accept16");
+            Require(head16.inputs.size() == 3 && head16.outputs.size() == 3, "head16 I/O");
             for (int b = 0; b < 10; b++) {
                 std::string name = "t16_block" + std::to_string(b);
                 std::string dir = root + "/" + dir_prefix + "-" + name;
@@ -617,10 +708,10 @@ struct StagedT16Verify {
         return total;
     }
 
-    void CpuCommitRange(int b0, int b1, int32_t start, int32_t count, uint16_t* out_feats_interleaved, double& elapsed_ms) {
+    void CpuCommitRange(int b0, int b1, int32_t start, int32_t count,
+                        uint16_t* out_feats_interleaved, int feat_row_offset, double& elapsed_ms) {
         auto t0 = Clock::now();
         for (int b = b0; b < b1; b++) {
-            // 1) In-place CPU Conv state update for 3 GDN layers (each 8192 x 4 FP16)
             for (int l = 0; l < 3; l++) {
                 Tensor& conv_t = StateTensor(b, 2 * l);
                 uint16_t* c = static_cast<uint16_t*>(conv_t->GetData());
@@ -644,7 +735,6 @@ struct StagedT16Verify {
                 }
                 conv_t->SetCacheStatus(0);
             }
-            // 2) In-place CPU Paged KV update for 1 Full-Attn layer (64, 32, 32, 16 FP16)
             Tensor& ak_t = StateTensor(b, 6);
             Tensor& av_t = StateTensor(b, 7);
             uint16_t* ak = static_cast<uint16_t*>(ak_t->GetData());
@@ -665,18 +755,21 @@ struct StagedT16Verify {
             }
             ak_t->SetCacheStatus(0);
             av_t->SetCacheStatus(0);
-            // 3) Extract DFlash feature rows
             int f = kT16BlockFeatIdx[b];
             if (out_feats_interleaved && f >= 0) {
                 const uint16_t* src = nullptr;
-                if (single_40l) {
+                if (mode == 2) {
+                    src = static_cast<const uint16_t*>(
+                        ((f < 4) ? half0.outputs[1u + static_cast<size_t>(f)]
+                                 : half1.outputs[2u + static_cast<size_t>(f - 4)])->GetData());
+                } else if (mode == 1) {
                     src = static_cast<const uint16_t*>(full40.outputs[2u + static_cast<size_t>(f)]->GetData());
                 } else {
                     size_t feat_out_idx = (blk[b].outputs.size() == 22u) ? 1u : 0u;
                     src = static_cast<const uint16_t*>(blk[b].outputs[feat_out_idx]->GetData());
                 }
                 for (int r = 0; r < count; r++) {
-                    std::memcpy(out_feats_interleaved + static_cast<size_t>(r) * 16384u + static_cast<size_t>(f) * kHidden,
+                    std::memcpy(out_feats_interleaved + static_cast<size_t>(feat_row_offset + r) * 16384u + static_cast<size_t>(f) * kHidden,
                                 src + static_cast<size_t>(r) * kHidden, kHidden * 2u);
                 }
             }
@@ -684,34 +777,35 @@ struct StagedT16Verify {
         elapsed_ms = Ms(t0, Clock::now());
     }
 
-    void FastCommitAll(int32_t start, int32_t count, uint16_t* out_feats_interleaved, VerifyBreakdown& bd) {
+    void FastCommitAll(int32_t start, int32_t count, uint16_t* out_feats_interleaved,
+                       int feat_row_offset, VerifyBreakdown& bd) {
         auto t0 = Clock::now();
-        if (out_feats_interleaved) std::memset(out_feats_interleaved, 0, 16u * 16384u * 2u);
+        if (out_feats_interleaved && feat_row_offset == 0) {
+            std::memset(out_feats_interleaved, 0, 16u * 16384u * 2u);
+        }
 
         double cpu_ms[4] = {0, 0, 0, 0};
         const int ranges[4][2] = {{0, 3}, {3, 6}, {6, 8}, {8, 10}};
         std::thread th[4];
         for (int i = 0; i < 4; i++) {
-            th[i] = std::thread([this, &ranges, i, start, count, out_feats_interleaved, &cpu_ms]() {
-                CpuCommitRange(ranges[i][0], ranges[i][1], start, count, out_feats_interleaved, cpu_ms[i]);
+            th[i] = std::thread([this, &ranges, i, start, count, out_feats_interleaved, feat_row_offset, &cpu_ms]() {
+                CpuCommitRange(ranges[i][0], ranges[i][1], start, count, out_feats_interleaved, feat_row_offset, cpu_ms[i]);
             });
         }
 
         auto tg0 = Clock::now();
         int par = commit_parity;
-        for (int h = 0; h < 2; h++) {
-            auto th0 = Clock::now();
-            LmModel& cm = cm20[h][par];
-            LmModel& holder = cm20[h][0];
+        if (use_cm30) {
+            LmModel& cm = cm30[par];
+            LmModel& holder = cm30[0];
             TensorWrite(cm.inputs[0], &count, sizeof(count));
-            std::vector<Tensor> in_t(77);
-            std::vector<Tensor> out_t(15);
+            std::vector<Tensor> in_t(152);
+            std::vector<Tensor> out_t(30);
             in_t[0] = cm.inputs[0];
             in_t[1] = cm.inputs[1];
-            for (int bi = 0; bi < 5; bi++) {
-                int b = h * 5 + bi;
+            for (int b = 0; b < 10; b++) {
                 for (int l = 0; l < 3; l++) {
-                    int g = bi * 3 + l;
+                    int g = b * 3 + l;
                     size_t off = 2u + static_cast<size_t>(g) * 5u;
                     in_t[off + 0] = StateTensor(b, 1 + 2 * l);
                     in_t[off + 1] = GdnKTensor(b, l);
@@ -721,15 +815,47 @@ struct StagedT16Verify {
                     out_t[g] = holder.outputs[g];
                 }
             }
-            Require(cm.mgr->Run(in_t, out_t) == hiai::SUCCESS, "commit_gdn20 Run failed");
-            double hms = Ms(th0, Clock::now());
-            if (h == 0) bd.cm_h0_ms += hms; else bd.cm_h1_ms += hms;
-
-            for (int bi = 0; bi < 5; bi++) {
-                int b = h * 5 + bi;
+            Require(cm.mgr->Run(in_t, out_t) == hiai::SUCCESS, "commit_gdn30 Run failed");
+            double hms = Ms(tg0, Clock::now());
+            bd.cm_h0_ms += hms;
+            for (int b = 0; b < 10; b++) {
                 for (int l = 0; l < 3; l++) {
-                    int g = bi * 3 + l;
+                    int g = b * 3 + l;
                     std::swap(StateTensor(b, 1 + 2 * l), holder.outputs[g]);
+                }
+            }
+        } else {
+            for (int h = 0; h < 2; h++) {
+                auto th0 = Clock::now();
+                LmModel& cm = cm20[h][par];
+                LmModel& holder = cm20[h][0];
+                TensorWrite(cm.inputs[0], &count, sizeof(count));
+                std::vector<Tensor> in_t(77);
+                std::vector<Tensor> out_t(15);
+                in_t[0] = cm.inputs[0];
+                in_t[1] = cm.inputs[1];
+                for (int bi = 0; bi < 5; bi++) {
+                    int b = h * 5 + bi;
+                    for (int l = 0; l < 3; l++) {
+                        int g = bi * 3 + l;
+                        size_t off = 2u + static_cast<size_t>(g) * 5u;
+                        in_t[off + 0] = StateTensor(b, 1 + 2 * l);
+                        in_t[off + 1] = GdnKTensor(b, l);
+                        in_t[off + 2] = GdnDecayTensor(b, l);
+                        in_t[off + 3] = GdnBetaTensor(b, l);
+                        in_t[off + 4] = GdnRanksTensor(b, l);
+                        out_t[g] = holder.outputs[g];
+                    }
+                }
+                Require(cm.mgr->Run(in_t, out_t) == hiai::SUCCESS, "commit_gdn20 Run failed");
+                double hms = Ms(th0, Clock::now());
+                if (h == 0) bd.cm_h0_ms += hms; else bd.cm_h1_ms += hms;
+                for (int bi = 0; bi < 5; bi++) {
+                    int b = h * 5 + bi;
+                    for (int l = 0; l < 3; l++) {
+                        int g = bi * 3 + l;
+                        std::swap(StateTensor(b, 1 + 2 * l), holder.outputs[g]);
+                    }
                 }
             }
         }
@@ -746,22 +872,59 @@ struct StagedT16Verify {
     }
 
     void RunVerifyStep(
-        const int32_t ids[16],
-        const int32_t pos[16],
-        int16_t eff16,
-        const float* mask_buf,
+        const int32_t* ids,
+        const int32_t* pos,
+        int16_t eff,
+        const void* mask_buf,
         int64_t qlen,
         int32_t& out_consumed,
         int32_t& out_following,
         uint16_t* out_feats_interleaved,
+        int feat_row_offset,
         VerifyBreakdown& bd
     ) {
-        if (single_40l) {
+        if (mode == 2) {
+            auto tc0 = Clock::now();
+            size_t id_bytes = static_cast<size_t>(win) * 4u;
+            size_t mask_bytes = static_cast<size_t>(win) * kContext * (mask_is_fp16 ? 2u : 4u);
+            TensorWrite(half0.inputs[0], ids, id_bytes);
+            TensorWrite(half0.inputs[1], pos, id_bytes);
+            TensorWrite(half0.inputs[2], &eff, 2u);
+            TensorWrite(half0.inputs[3], mask_buf, mask_bytes);
+            TensorWrite(half0.inputs[4], &qlen, 8u);
+            bd.copy_ms += Ms(tc0, Clock::now());
+
+            auto tb0 = Clock::now();
+            half0.Run();
+            auto tb1 = Clock::now();
+            std::vector<Tensor> in_h1(46);
+            in_h1[0] = half0.outputs[0];
+            in_h1[1] = half0.inputs[0];
+            in_h1[2] = half0.inputs[1];
+            in_h1[3] = half0.inputs[2];
+            in_h1[4] = half0.inputs[3];
+            in_h1[5] = half0.inputs[4];
+            for (size_t s = 6; s < 46; s++) in_h1[s] = half1.inputs[s];
+            Require(half1.mgr->Run(in_h1, half1.outputs) == hiai::SUCCESS, "half1 Run failed");
+            auto tb2 = Clock::now();
+            double h0ms = Ms(tb0, tb1);
+            double h1ms = Ms(tb1, tb2);
+            bd.blocks_ms += (h0ms + h1ms);
+            bd.block_each_ms[0] += h0ms;
+            bd.block_each_ms[1] += h1ms;
+
+            TensorRead(half1.outputs[0], &out_consumed, 4u);
+            TensorRead(half1.outputs[1], &out_following, 4u);
+            Require(out_consumed >= 1 && out_consumed <= eff, "Invalid verify consumed count");
+            FastCommitAll(pos[0], out_consumed, out_feats_interleaved, feat_row_offset, bd);
+            return;
+        }
+        if (mode == 1) {
             auto tc0 = Clock::now();
             TensorWrite(full40.inputs[0], ids, 64u);
             TensorWrite(full40.inputs[1], pos, 64u);
-            TensorWrite(full40.inputs[2], &eff16, 2u);
-            TensorWrite(full40.inputs[3], mask_buf, 16u * kContext * sizeof(float));
+            TensorWrite(full40.inputs[2], &eff, 2u);
+            TensorWrite(full40.inputs[3], mask_buf, 16u * kContext * (mask_is_fp16 ? 2u : 4u));
             TensorWrite(full40.inputs[4], &qlen, 8u);
             bd.copy_ms += Ms(tc0, Clock::now());
 
@@ -773,8 +936,8 @@ struct StagedT16Verify {
 
             TensorRead(full40.outputs[0], &out_consumed, 4u);
             TensorRead(full40.outputs[1], &out_following, 4u);
-            Require(out_consumed >= 1 && out_consumed <= eff16, "Invalid verify consumed count");
-            FastCommitAll(pos[0], out_consumed, out_feats_interleaved, bd);
+            Require(out_consumed >= 1 && out_consumed <= eff, "Invalid verify consumed count");
+            FastCommitAll(pos[0], out_consumed, out_feats_interleaved, feat_row_offset, bd);
             return;
         }
 
@@ -786,7 +949,7 @@ struct StagedT16Verify {
 
         auto tc0 = Clock::now();
         TensorWrite(blk[0].inputs[1], pos, 64u);
-        TensorWrite(blk[0].inputs[2], &eff16, 2u);
+        TensorWrite(blk[0].inputs[2], &eff, 2u);
         TensorWrite(blk[0].inputs[3], mask_buf, 16u * kContext * sizeof(float));
         TensorWrite(blk[0].inputs[4], &qlen, 8u);
         bd.copy_ms += Ms(tc0, Clock::now());
@@ -810,27 +973,121 @@ struct StagedT16Verify {
 
         auto th0 = Clock::now();
         TensorWrite(head16.inputs[1], ids, 64u);
-        TensorWrite(head16.inputs[2], &eff16, 2u);
+        TensorWrite(head16.inputs[2], &eff, 2u);
         std::vector<Tensor> in_h = { blk[9].outputs[0], head16.inputs[1], head16.inputs[2] };
         Require(head16.mgr->Run(in_h, head16.outputs) == hiai::SUCCESS, "head16 Run failed");
         TensorRead(head16.outputs[0], &out_consumed, 4u);
         TensorRead(head16.outputs[1], &out_following, 4u);
         bd.head_ms += Ms(th0, Clock::now());
 
-        Require(out_consumed >= 1 && out_consumed <= eff16, "Invalid verify consumed count");
-        FastCommitAll(pos[0], out_consumed, out_feats_interleaved, bd);
+        Require(out_consumed >= 1 && out_consumed <= eff, "Invalid verify consumed count");
+        FastCommitAll(pos[0], out_consumed, out_feats_interleaved, feat_row_offset, bd);
+    }
+
+    // Unified speculative verify for 1 round (supports BOTH W=16 single-shot AND W=8 Early-Stop Multi-Window!)
+    void RunSpeculativeRound(
+        int32_t anchor,
+        const int32_t dtop[16],
+        int32_t cur_pos,
+        int eff_len,
+        int max_emit_more,
+        float* mask_f32_buf,
+        uint16_t* mask_f16_buf,
+        uint16_t* ctx_chunk,
+        std::vector<int32_t>& emitted,
+        bool check_eos,
+        bool& hit_eos,
+        int& out_total_consumed,
+        int& out_total_accepted,
+        int32_t& out_next_anchor,
+        int& out_win_calls,
+        VerifyBreakdown& bd
+    ) {
+        auto runWin = [&](int offset, int wlen, int32_t w_anchor, int32_t& cons, int32_t& foll) {
+            int32_t blk_ids[16] = {};
+            int32_t blk_pos[16] = {};
+            blk_ids[0] = w_anchor;
+            for (int i = 1; i < win; i++) blk_ids[i] = (i < wlen) ? dtop[offset + i] : 0;
+            for (int i = 0; i < win; i++) blk_pos[i] = cur_pos + offset + i;
+            const void* mptr = nullptr;
+            if (mask_is_fp16) {
+                BuildVerifyMaskFP16(mask_f16_buf, win, cur_pos + offset, wlen);
+                mptr = mask_f16_buf;
+            } else {
+                BuildT16Mask(mask_f32_buf, cur_pos + offset, wlen);
+                mptr = mask_f32_buf;
+            }
+            RunVerifyStep(blk_ids, blk_pos, static_cast<int16_t>(wlen), mptr,
+                          static_cast<int64_t>(cur_pos + offset + wlen), cons, foll,
+                          ctx_chunk, offset, bd);
+        };
+
+        out_win_calls = 0;
+        int w1_len = std::min(eff_len, win);
+        int32_t c1 = 0, f1 = 0;
+        runWin(0, w1_len, anchor, c1, f1);
+        out_win_calls = 1;
+
+        int acc1 = c1 - 1;
+        int emitted_this_round = 0;
+        for (int i = 1; i <= acc1 && emitted_this_round < max_emit_more; i++) {
+            emitted.push_back(dtop[i]);
+            emitted_this_round++;
+            if (check_eos && IsEosToken(dtop[i])) { hit_eos = true; break; }
+        }
+        if (!hit_eos && emitted_this_round < max_emit_more) {
+            emitted.push_back(f1);
+            emitted_this_round++;
+            if (check_eos && IsEosToken(f1)) hit_eos = true;
+        }
+
+        // Lossless T=8 Early-Stop Multi-Window:
+        // Only run Window 2 when win==8 AND all 8 tokens accepted AND f1==dtop[8] AND more tokens needed!
+        if (win == 8 && c1 == 8 && eff_len > 8 && !hit_eos && emitted_this_round < max_emit_more && f1 == dtop[8]) {
+            int rem_emit = max_emit_more - emitted_this_round;
+            int w2_len = std::min(eff_len - 8, rem_emit);
+            int32_t c2 = 0, f2 = 0;
+            runWin(8, w2_len, dtop[8], c2, f2);
+            out_win_calls = 2;
+
+            int acc2 = c2 - 1;
+            for (int i = 1; i <= acc2 && emitted_this_round < max_emit_more; i++) {
+                emitted.push_back(dtop[8 + i]);
+                emitted_this_round++;
+                if (check_eos && IsEosToken(dtop[8 + i])) { hit_eos = true; break; }
+            }
+            if (!hit_eos && emitted_this_round < max_emit_more) {
+                emitted.push_back(f2);
+                emitted_this_round++;
+                if (check_eos && IsEosToken(f2)) hit_eos = true;
+            }
+            out_total_consumed = 8 + c2;
+            out_total_accepted = 8 + acc2; // dtop[1..7] + dtop[8] + dtop[9..8+acc2]
+            out_next_anchor = f2;
+        } else {
+            out_total_consumed = c1;
+            out_total_accepted = acc1;
+            out_next_anchor = f1;
+        }
     }
 
     void Unload() {
-        if (single_40l) {
+        if (mode == 2) {
+            half1.Unload();
+            half0.Unload();
+        } else if (mode == 1) {
             full40.Unload();
         } else {
             for (int b = 9; b >= 0; b--) blk[b].Unload();
             head16.Unload();
             embed16.Unload();
         }
-        for (int h = 0; h < 2; h++) {
-            for (int p = 0; p < 2; p++) cm20[h][p].Unload();
+        if (use_cm30) {
+            for (int p = 0; p < 2; p++) cm30[p].Unload();
+        } else {
+            for (int h = 0; h < 2; h++) {
+                for (int p = 0; p < 2; p++) cm20[h][p].Unload();
+            }
         }
     }
 };
@@ -869,9 +1126,7 @@ void EnsureDir(const std::string& path) {
     Require(mkdir(path.c_str(), 0755) == 0 || errno == EEXIST, "mkdir failed: " + path);
 }
 
-inline bool IsEosToken(int32_t tok) {
-    return tok == 248046 || tok == 248044;
-}
+// IsEosToken defined above StagedT16Verify
 
 struct EvalResultHeader {
     uint32_t q_idx;
@@ -987,6 +1242,7 @@ int RunEvalBatch(int argc, char** argv) {
 
     std::vector<float> mask64_buf(64u * kContext);
     std::vector<float> mask16_buf(16u * kContext);
+    std::vector<uint16_t> mask16_f16(16u * kContext);
     std::vector<uint16_t> noise_emb(16u * kHidden);
     std::vector<uint16_t> ctx_chunk(16u * 16384u);
     for (int r = 1; r < 16; r++) std::memcpy(noise_emb.data() + static_cast<size_t>(r) * kHidden, mask_emb, kHidden * 2u);
@@ -1200,28 +1456,16 @@ int RunEvalBatch(int argc, char** argv) {
                         TensorRead(dhead.outputs[0], dtop, sizeof(dtop));
                         sum_draft_ms += Ms(dt0, Clock::now());
 
-                        int32_t block[16], pos_arr[16];
-                        block[0] = anchor;
-                        for (int i = 1; i < 16; i++) block[i] = (i < eff_len) ? dtop[i] : 0;
-                        for (int i = 0; i < 16; i++) pos_arr[i] = cur_pos + i;
-                        BuildT16Mask(mask16_buf.data(), cur_pos, eff_len);
-
-                        int32_t consumed = 0, following = 0;
+                        int consumed = 0, accepted = 0, win_calls = 0;
+                        int32_t following = 0;
                         auto vt0 = Clock::now();
-                        verify.RunVerifyStep(block, pos_arr, static_cast<int16_t>(eff_len), mask16_buf.data(),
-                                             static_cast<int64_t>(cur_pos + eff_len), consumed, following,
-                                             ctx_chunk.data(), q_vbd);
+                        verify.RunSpeculativeRound(
+                            anchor, dtop, cur_pos, eff_len, rem,
+                            mask16_buf.data(), mask16_f16.data(), ctx_chunk.data(),
+                            emitted, /*check_eos=*/true, hit_eos,
+                            consumed, accepted, following, win_calls, q_vbd);
                         sum_verify_ms += Ms(vt0, Clock::now());
 
-                        int accepted = consumed - 1;
-                        for (int i = 1; i <= accepted && static_cast<int>(emitted.size()) < q_max_gen; i++) {
-                            emitted.push_back(block[i]);
-                            if (IsEosToken(block[i])) { hit_eos = true; break; }
-                        }
-                        if (!hit_eos && static_cast<int>(emitted.size()) < q_max_gen) {
-                            emitted.push_back(following);
-                            if (IsEosToken(following)) hit_eos = true;
-                        }
                         pending_start = cur_pos;
                         pending_valid = consumed;
                         cur_pos += consumed;
@@ -1472,6 +1716,7 @@ int main(int argc, char** argv) {
     std::vector<uint16_t> noise_emb(16u * kHidden);
     std::vector<uint16_t> ctx_chunk(16u * 16384u);
     std::vector<float> mask16_buf(16u * kContext);
+    std::vector<uint16_t> mask16_f16(16u * kContext);
     for (int r = 1; r < 16; r++) std::memcpy(noise_emb.data() + static_cast<size_t>(r) * kHidden, mask_emb, kHidden * 2u);
 
     int draft_kv_mode = -1;
@@ -1506,10 +1751,11 @@ int main(int argc, char** argv) {
     int32_t anchor = first_token;
     int32_t cur_pos = 1024;
     int32_t pending_start = 1024, pending_valid = 0;
-    int rounds = 0, full_draft_calls = 0, total_proposals = 0, total_accepted = 0;
+    int rounds = 0, full_draft_calls = 0, total_proposals = 0, total_accepted = 0, total_win_calls = 0;
     double sum_full_draft_ms = 0.0, sum_draft_core_ms = 0.0, sum_draft_head_ms = 0.0;
     double sum_verify_ms = 0.0;
     VerifyBreakdown ver_bd;
+    bool dummy_eos = false;
 
     auto loop_t0 = Clock::now();
     while (static_cast<int>(emitted_tokens.size()) < max_gen) {
@@ -1549,31 +1795,21 @@ int main(int argc, char** argv) {
             full_draft_calls++;
         }
 
-        // 3b) 40L T16 Verify (1 anchor + 15 candidates)
-        int32_t block[16], pos_arr[16];
-        block[0] = anchor;
-        for (int i = 1; i < 16; i++) block[i] = (i < eff_len) ? dtop[i] : 0;
-        for (int i = 0; i < 16; i++) pos_arr[i] = cur_pos + i;
-        BuildT16Mask(mask16_buf.data(), cur_pos, eff_len);
-
-        int32_t consumed = 0, following = 0;
+        // 3b) 40L Verify (W=16 single-shot or W=8 Early-Stop Multi-Window)
+        int consumed = 0, accepted = 0, win_calls = 0;
+        int32_t following = 0;
         auto vt0 = Clock::now();
-        verify.RunVerifyStep(block, pos_arr, static_cast<int16_t>(eff_len), mask16_buf.data(),
-                             static_cast<int64_t>(cur_pos + eff_len), consumed, following,
-                             ctx_chunk.data(), ver_bd);
+        verify.RunSpeculativeRound(
+            anchor, dtop, cur_pos, eff_len, rem,
+            mask16_buf.data(), mask16_f16.data(), ctx_chunk.data(),
+            emitted_tokens, /*check_eos=*/false, dummy_eos,
+            consumed, accepted, following, win_calls, ver_bd);
         double verify_ms = Ms(vt0, Clock::now());
         sum_verify_ms += verify_ms;
+        total_win_calls += win_calls;
 
-        int accepted = consumed - 1;
-        for (int i = 1; i <= accepted && static_cast<int>(emitted_tokens.size()) < max_gen; i++) {
-            emitted_tokens.push_back(block[i]);
-        }
-        if (static_cast<int>(emitted_tokens.size()) < max_gen) {
-            emitted_tokens.push_back(following);
-        }
-
-        std::printf("ROUND %02d pos=%d eff=%d accepted=%d consumed=%d emitted=%zu draft_ms=%.2f (core=%.2f head=%.2f) verify_ms=%.2f\n",
-                    rounds, cur_pos, eff_len, accepted, consumed, emitted_tokens.size(),
+        std::printf("ROUND %02d pos=%d eff=%d wins=%d accepted=%d consumed=%d emitted=%zu draft_ms=%.2f (core=%.2f head=%.2f) verify_ms=%.2f\n",
+                    rounds, cur_pos, eff_len, win_calls, accepted, consumed, emitted_tokens.size(),
                     draft_ms, dcore_ms, dhead_ms, verify_ms);
 
         pending_start = cur_pos;
@@ -1614,10 +1850,12 @@ int main(int argc, char** argv) {
                     ver_bd.cm_gdn_ms / ver_bd.cm_calls,
                     ver_bd.cm_h0_ms / ver_bd.cm_calls, ver_bd.cm_h1_ms / ver_bd.cm_calls);
     }
-    std::printf("T16_VERIFY_40L_BREAKDOWN avg_verify_ms=%.2f embed_ms=%.2f blocks_ms=%.2f head_ms=%.2f commit_ms=%.2f copy_ms=%.2f\n",
-                avg_verify_ms, ver_bd.embed_ms / rounds, ver_bd.blocks_ms / rounds,
+    std::printf("T%d_VERIFY_40L_BREAKDOWN avg_verify_ms=%.2f (per_win=%.2f win_calls=%d) embed_ms=%.2f blocks_ms=%.2f head_ms=%.2f commit_ms=%.2f copy_ms=%.2f\n",
+                verify.win, avg_verify_ms,
+                total_win_calls ? (sum_verify_ms / total_win_calls) : 0.0, total_win_calls,
+                ver_bd.embed_ms / rounds, ver_bd.blocks_ms / rounds,
                 ver_bd.head_ms / rounds, ver_bd.commit_ms / rounds, ver_bd.copy_ms / rounds);
-    std::printf("T16_VERIFY_40L_BLOCKS_MS");
+    std::printf("T%d_VERIFY_40L_BLOCKS_MS", verify.win);
     for (int b = 0; b < 10; b++) std::printf(" b%d=%.2f", b, ver_bd.block_each_ms[b] / rounds);
     std::printf("\n");
     std::printf("DRAFT_6L_BREAKDOWN avg_draft_ms=%.2f core_ms=%.2f head_ms=%.2f (draft_gen_per_call=15 verify_block=16)\n",

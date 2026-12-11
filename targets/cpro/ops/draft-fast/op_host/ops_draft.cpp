@@ -101,6 +101,29 @@ ge::graphStatus tile_rn(gert::TilingContext* c) {
     d.set_cols(static_cast<uint32_t>(xs.GetDim(1)));
     return finish(c, d, 1);
 }
+
+ge::graphStatus infer_w8(gert::InferShapeContext* c) {
+    auto xs = c->GetInputShape(0); auto ws = c->GetInputShape(1); auto ss = c->GetInputShape(2);
+    if (!xs || !ws || !ss || xs->GetDimNum() != 2 || ws->GetDimNum() != 2 || ss->GetDimNum() != 2) return ge::GRAPH_FAILED;
+    int64_t m = xs->GetDim(0), k = xs->GetDim(1), n = ws->GetDim(0), k2 = ws->GetDim(1);
+    if ((m != 16 && m != 32) || k != k2 || (k % 2048) != 0 || (n % 512) != 0) return ge::GRAPH_FAILED;
+    if (ss->GetDim(0) != k / 2048 || ss->GetDim(1) != n) return ge::GRAPH_FAILED;
+    put(c->GetOutputShape(0), {m, n});
+    return ge::GRAPH_SUCCESS;
+}
+ge::graphStatus dtype_w8(gert::InferDataTypeContext* c) {
+    c->SetOutputDataType(0, ge::DT_FLOAT16);
+    return ge::GRAPH_SUCCESS;
+}
+ge::graphStatus tile_w8(gert::TilingContext* c) {
+    auto xs = c->GetInputShape(0)->GetStorageShape();
+    auto ws = c->GetInputShape(1)->GetStorageShape();
+    optiling::X90DraftW8LinearTilingData d;
+    d.set_m(static_cast<uint32_t>(xs.GetDim(0)));
+    d.set_k(static_cast<uint32_t>(xs.GetDim(1)));
+    d.set_n(static_cast<uint32_t>(ws.GetDim(0)));
+    return finish(c, d, 1);
+}
 } // namespace
 
 namespace ops {
@@ -145,4 +168,13 @@ class X90DraftRmsNorm : public OpDef { public: explicit X90DraftRmsNorm(const ch
     SetInferShape(infer_rn); SetInferDataType(dtype_rn); AICore().SetTiling(tile_rn); AICore().AddConfig("kirinx90");
 }};
 OP_ADD(X90DraftRmsNorm);
+
+class X90DraftW8Linear : public OpDef { public: explicit X90DraftW8Linear(const char* n) : OpDef(n) {
+    Input("x").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+    Input("w").ParamType(REQUIRED).DataType({ge::DT_INT8}).Format({ge::FORMAT_ND});
+    Input("scale").ParamType(REQUIRED).DataType({ge::DT_FLOAT}).Format({ge::FORMAT_ND});
+    Output("y").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
+    SetInferShape(infer_w8); SetInferDataType(dtype_w8); AICore().SetTiling(tile_w8); AICore().AddConfig("kirinx90");
+}};
+OP_ADD(X90DraftW8Linear);
 }

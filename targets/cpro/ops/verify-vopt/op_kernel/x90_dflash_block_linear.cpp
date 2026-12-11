@@ -3,37 +3,28 @@ using namespace AscendC;
 
 namespace {
 
-// Ultra-fast W=1024 (full 32KB L0B bursts + full 128KB L0C + 2x-4x Cube utilization) pipelined W4A8 linear!
-// Splits K into KChunks = (K/256)/4 chunks of GC=4 groups each, accumulating FP32 in 64KB L1 accL1 across K-chunks,
-// with double-buffered UB dots[2], accRow[2], and out[2] for zero MTE1<->V<->MTE3 stalls!
-template<uint32_t K, uint32_t N>
+// Ultra-fast W=1024 pipelined W4A8 linear supporting M=16 AND M=8!
+template<uint32_t M, uint32_t K, uint32_t N>
 class PipelinedBlockProjWide {
-    static constexpr uint32_t M = 16, W = 1024, GC = 4, G = K / 256;
+    static constexpr uint32_t W = 1024, GC = 4, G = K / 256;
     static constexpr uint32_t KChunks = G / GC;       // 2 for K=2048, 4 for K=4096
     static constexpr uint32_t NTiles  = N / W;        // 8 for N=8192, 4 for N=4096, 2 for N=2048
     static constexpr uint32_t TotalChunks = NTiles * KChunks;
-    static constexpr uint32_t Ele = M * W;            // 16384
+    static constexpr uint32_t Ele = M * W;
     static constexpr uint32_t ChunkSteps = GC * 4;    // 16
-    static constexpr uint32_t BSliceBytes = W * 32;   // 32768 B (100% of 1 L0B slot)
+    static constexpr uint32_t BSliceBytes = W * 32;   // 32768 B
     static constexpr uint32_t Fractals = W / 16;      // 64
-    static constexpr uint32_t CStride = M * W;        // 16384 int32s (64 KB = 100% of 1 L0C slot)
-    static constexpr uint32_t RelayEle = GC * M * W;  // 65536 int32s (256 KB per slot)
-    static constexpr uint32_t ScaleEle = GC * W;      // 4096 halfs (8 KB per slot)
+    static constexpr uint32_t CStride = 16 * W;       // 16384 int32s (64 KB)
+    static constexpr uint32_t RelayEle = GC * M * W;
+    static constexpr uint32_t ScaleEle = GC * W;
 
-    // UB layout (int32 / float units):
-    //   [0 .. 2*GC*W)          : dots[2]   (2 x 16 KB = 32 KB)
-    //   [+ GC*W)               : sc        (16 KB)
-    //   [+ GC*W/2)             : sh        (8 KB)
-    //   [+ 2*W)                : accRow[2] (2 x 4 KB = 8 KB)
-    //   [+ W)                  : out[2]    (2 x 2 KB = 4 KB)
-    //   [+ M)                  : tokens    (64 B)
     static constexpr uint32_t DotsStride = GC * W;                // 4096
     static constexpr uint32_t SFloat     = 2 * DotsStride;        // 8192
     static constexpr uint32_t SHalf      = SFloat + GC * W;       // 12288
     static constexpr uint32_t AccOff     = SHalf + (GC * W) / 2;  // 14336
     static constexpr uint32_t OutOff     = AccOff + 2 * W;        // 16384
     static constexpr uint32_t TokOff     = OutOff + W;            // 17408
-    static constexpr uint32_t End        = TokOff + M;            // 17424 (~68.1 KB << 128 KB)
+    static constexpr uint32_t End        = TokOff + 16;           // 17424
 
     TBuf<TPosition::A1> lhs, relayBuf, scaleL1Buf, accL1Buf;
     TBuf<TPosition::A2> a0;
@@ -48,10 +39,10 @@ class PipelinedBlockProjWide {
     __aicore__ inline void PackAndLoadAOnce() {
         auto a1 = lhs.template Get<int8_t>();
         Nd2NzParams pr{};
-        pr.ndNum = 1; pr.nValue = 16; pr.dValue = 256; pr.srcDValue = K;
+        pr.ndNum = 1; pr.nValue = M; pr.dValue = 256; pr.srcDValue = K;
         pr.dstNzC0Stride = 16; pr.dstNzNStride = 1;
         for (uint32_t g = 0; g < G; ++g) {
-            DataCopy(a1[g * M * 256], x[g * 256], pr);
+            DataCopy(a1[g * 16 * 256], x[g * 256], pr);
         }
         PipeBarrier<PIPE_ALL>();
         LoadData(a0.template Get<int8_t>(), a1, {0, static_cast<uint8_t>(K / 32), 1, 0, 0, false, 0});
@@ -106,14 +97,14 @@ class PipelinedBlockProjWide {
             mad_s8s4((__cc__ int32_t*)ccCur.GetPhyAddr(),
                      (__ca__ int8_t*)ca[kk * 16].GetPhyAddr(),
                      (__cb__ void*)cb[bCur * BSliceBytes].GetPhyAddr(),
-                     0, M, 64, W, 0, false, false, step == 0);
+                     0, 16, 64, W, 0, false, false, step == 0);
             SetFlag<HardEvent::M_MTE2>(bCur ? EVENT_ID1 : EVENT_ID0);
 
             if (step == 3) {
                 SetFlag<HardEvent::M_FIX>(cSlot ? EVENT_ID1 : EVENT_ID0);
                 WaitFlag<HardEvent::M_FIX>(cSlot ? EVENT_ID1 : EVENT_ID0);
                 FixpipeParamsV220 fp{};
-                fp.mSize = M; fp.nSize = W; fp.srcStride = M; fp.dstStride = W;
+                fp.mSize = M; fp.nSize = W; fp.srcStride = 16; fp.dstStride = W;
                 fp.quantPre = QuantMode_t::NoQuant;
                 Fixpipe<int32_t, int32_t, CFG_ROW_MAJOR>(relCur[lg * Ele], ccCur, fp);
                 SetFlag<HardEvent::FIX_M>(cSlot ? EVENT_ID1 : EVENT_ID0);
@@ -159,13 +150,11 @@ class PipelinedBlockProjWide {
         const DataCopyParams dotCopy{static_cast<uint16_t>(GC), static_cast<uint16_t>(W / 8),
                                      static_cast<uint16_t>((M - 1) * W / 8), 0};
 
-        // Wait for previous chunk's MTE3 writes to accL1 before reading accL1 (if !isFirst)
         if (!isFirst) {
             WaitFlag<HardEvent::MTE3_MTE1>(EVENT_ID4);
         }
         WaitFlag<HardEvent::FIX_MTE1>(evRel);
 
-        // Prefetch row 0 into slot 0!
         DataCopy(dotsBase[0], relCur[0], dotCopy);
         if (!isFirst) DataCopy(accBase[0], accL1[0], W);
         SetFlag<HardEvent::MTE1_V>(EVENT_ID4);
@@ -177,7 +166,6 @@ class PipelinedBlockProjWide {
             const event_t evMVN = rn ? EVENT_ID5 : EVENT_ID4;
             const event_t evO   = rs ? EVENT_ID1 : EVENT_ID0;
 
-            // Prefetch row + 1 while Vector processes row!
             if (row + 1 < M) {
                 if (row >= 1) WaitFlag<HardEvent::V_MTE1>(evMVN);
                 if (!isFirst && !isLast && row >= 1) WaitFlag<HardEvent::MTE3_MTE1>(rn ? EVENT_ID5 : EVENT_ID4);
@@ -198,7 +186,6 @@ class PipelinedBlockProjWide {
             auto tp = tpBase + row;
 
             if (isFirst) {
-                // First K-chunk: accumulate 4 groups -> store FP32 to accRow[rs] -> L1 accL1[row*W]
                 __VEC_SCOPE__ {
                     static constexpr Reg::CastTrait cvt = {Reg::RegLayout::UNKNOWN, Reg::SatMode::UNKNOWN, Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
                     auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
@@ -224,7 +211,6 @@ class PipelinedBlockProjWide {
                 DataCopy(accL1[row * W], accBase[rs * W], W);
                 SetFlag<HardEvent::MTE3_V>(evO);
             } else if (!isLast) {
-                // Middle K-chunk (K=4096, kc=1,2): load prev accRow[rs] + add 4 groups -> store back to L1 accL1[row*W]
                 __VEC_SCOPE__ {
                     static constexpr Reg::CastTrait cvt = {Reg::RegLayout::UNKNOWN, Reg::SatMode::UNKNOWN, Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
                     auto all = Reg::CreateMask<float, Reg::MaskPattern::ALL>();
@@ -248,7 +234,6 @@ class PipelinedBlockProjWide {
                 SetFlag<HardEvent::MTE3_V>(evO);
                 SetFlag<HardEvent::MTE3_MTE1>(rs ? EVENT_ID5 : EVENT_ID4);
             } else {
-                // Final K-chunk: load prev accRow[rs] + add 4 groups * tokenScale -> Cast FP16 -> GM y!
                 __VEC_SCOPE__ {
                     static constexpr Reg::CastTrait cvt = {Reg::RegLayout::UNKNOWN, Reg::SatMode::UNKNOWN, Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
                     static constexpr Reg::CastTrait packHalf = {Reg::RegLayout::ZERO, Reg::SatMode::SAT, Reg::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
@@ -300,13 +285,13 @@ public:
         ts.SetGlobalBuffer((__gm__ float*)t);
         y.SetGlobalBuffer((__gm__ half*)out);
         TPipe pipe;
-        pipe.InitBuffer(lhs, M * K);
+        pipe.InitBuffer(lhs, 16 * K);
         pipe.InitBuffer(relayBuf, 2 * RelayEle * 4);
         pipe.InitBuffer(scaleL1Buf, 2 * ScaleEle * 2);
         pipe.InitBuffer(accL1Buf, M * W * 4);
-        pipe.InitBuffer(a0, M * K);
+        pipe.InitBuffer(a0, 16 * K);
         pipe.InitBuffer(b0, 2 * BSliceBytes);
-        pipe.InitBuffer(c0, 2 * Ele * 4);
+        pipe.InitBuffer(c0, 2 * CStride * 4);
         pipe.InitBuffer(work, End * 4);
 
         auto buf = work.template Get<float>();
@@ -339,14 +324,14 @@ public:
     }
 };
 
-// Small-N specialization (N=512, N=256) with double-buffered dots[2] + MulAddDst
-template<uint32_t K, uint32_t N, uint32_t W>
+// Small-N specialization (N=512, N=256) supporting M=16 AND M=8!
+template<uint32_t M, uint32_t K, uint32_t N, uint32_t W>
 class PipelinedBlockProjSmall {
-    static constexpr uint32_t M = 16, G = K / 256, Ele = M * W;
+    static constexpr uint32_t G = K / 256, Ele = M * W;
     static constexpr uint32_t TotalSteps = K / 64;
     static constexpr uint32_t BSliceBytes = W * 32;
     static constexpr uint32_t Fractals = W / 16;
-    static constexpr uint32_t CStride = M * W;
+    static constexpr uint32_t CStride = 16 * W;
     static constexpr uint32_t RelayEle = G * M * W;
     static constexpr uint32_t ScaleEle = G * W;
     static constexpr uint32_t DotsStride = G * W;
@@ -354,7 +339,7 @@ class PipelinedBlockProjSmall {
     static constexpr uint32_t SHalf  = SFloat + G * W;
     static constexpr uint32_t OutOff = SHalf + (G * W) / 2;
     static constexpr uint32_t TokOff = OutOff + W;
-    static constexpr uint32_t End    = TokOff + M;
+    static constexpr uint32_t End    = TokOff + 16;
 
     TBuf<TPosition::A1> lhs, relayBuf, scaleL1Buf;
     TBuf<TPosition::A2> a0;
@@ -374,21 +359,21 @@ public:
         ts.SetGlobalBuffer((__gm__ float*)t);
         y.SetGlobalBuffer((__gm__ half*)out);
         TPipe pipe;
-        pipe.InitBuffer(lhs, M * K);
+        pipe.InitBuffer(lhs, 16 * K);
         pipe.InitBuffer(relayBuf, RelayEle * 4);
         pipe.InitBuffer(scaleL1Buf, ScaleEle * 2);
-        pipe.InitBuffer(a0, M * K);
+        pipe.InitBuffer(a0, 16 * K);
         pipe.InitBuffer(b0, 2 * BSliceBytes);
-        pipe.InitBuffer(c0, 2 * Ele * 4);
+        pipe.InitBuffer(c0, 2 * CStride * 4);
         pipe.InitBuffer(work, End * 4);
 
         auto buf = work.template Get<float>();
         DataCopy(buf[TokOff], ts, M);
         auto a1 = lhs.template Get<int8_t>();
         Nd2NzParams pr{};
-        pr.ndNum = 1; pr.nValue = 16; pr.dValue = 256; pr.srcDValue = K;
+        pr.ndNum = 1; pr.nValue = M; pr.dValue = 256; pr.srcDValue = K;
         pr.dstNzC0Stride = 16; pr.dstNzNStride = 1;
-        for (uint32_t g = 0; g < G; ++g) DataCopy(a1[g * M * 256], x[g * 256], pr);
+        for (uint32_t g = 0; g < G; ++g) DataCopy(a1[g * 16 * 256], x[g * 256], pr);
         PipeBarrier<PIPE_ALL>();
         LoadData(a0.template Get<int8_t>(), a1, {0, static_cast<uint8_t>(K / 32), 1, 0, 0, false, 0});
         PipeBarrier<PIPE_ALL>();
@@ -416,13 +401,13 @@ public:
             }
             WaitFlag<HardEvent::MTE2_M>(bCur ? EVENT_ID1 : EVENT_ID0);
             mad_s8s4((__cc__ int32_t*)ccCur.GetPhyAddr(), (__ca__ int8_t*)ca[s * 64 * 16].GetPhyAddr(),
-                     (__cb__ void*)cb[bCur * BSliceBytes].GetPhyAddr(), 0, M, 64, W, 0, false, false, step == 0);
+                     (__cb__ void*)cb[bCur * BSliceBytes].GetPhyAddr(), 0, 16, 64, W, 0, false, false, step == 0);
             SetFlag<HardEvent::M_MTE2>(bCur ? EVENT_ID1 : EVENT_ID0);
             if (step == 3) {
                 SetFlag<HardEvent::M_FIX>(cSlot ? EVENT_ID1 : EVENT_ID0);
                 WaitFlag<HardEvent::M_FIX>(cSlot ? EVENT_ID1 : EVENT_ID0);
                 FixpipeParamsV220 fp{};
-                fp.mSize = M; fp.nSize = W; fp.srcStride = M; fp.dstStride = W;
+                fp.mSize = M; fp.nSize = W; fp.srcStride = 16; fp.dstStride = W;
                 fp.quantPre = QuantMode_t::NoQuant;
                 Fixpipe<int32_t, int32_t, CFG_ROW_MAJOR>(relCur[g * Ele], ccCur, fp);
                 SetFlag<HardEvent::FIX_M>(cSlot ? EVENT_ID1 : EVENT_ID0);
@@ -501,20 +486,30 @@ public:
     }
 };
 
+template<uint32_t M>
+__aicore__ inline void DispatchBlockLinear(uint32_t k, uint32_t n, GM_ADDR x, GM_ADDR w, GM_ADDR s, GM_ADDR tok, GM_ADDR y) {
+    if (k == 2048 && n == 8192) {
+        PipelinedBlockProjWide<M, 2048, 8192> op; op.Run(x, w, s, tok, y);
+    } else if (k == 2048 && n == 4096) {
+        PipelinedBlockProjWide<M, 2048, 4096> op; op.Run(x, w, s, tok, y);
+    } else if (k == 4096 && n == 2048) {
+        PipelinedBlockProjWide<M, 4096, 2048> op; op.Run(x, w, s, tok, y);
+    } else if (k == 2048 && n == 512) {
+        PipelinedBlockProjSmall<M, 2048, 512, 512> op; op.Run(x, w, s, tok, y);
+    } else if (k == 2048 && n == 256) {
+        PipelinedBlockProjSmall<M, 2048, 256, 256> op; op.Run(x, w, s, tok, y);
+    }
+}
+
 } // namespace
 
 extern "C" __global__ __aicore__ void x90_dflash_block_linear(
     GM_ADDR x, GM_ADDR w, GM_ADDR s, GM_ADDR tok, GM_ADDR y, GM_ADDR workspace, GM_ADDR tiling) {
+    (void)workspace;
     GET_TILING_DATA(t, tiling);
-    if (t.k == 2048 && t.n == 8192) {
-        PipelinedBlockProjWide<2048, 8192> op; op.Run(x, w, s, tok, y);
-    } else if (t.k == 2048 && t.n == 4096) {
-        PipelinedBlockProjWide<2048, 4096> op; op.Run(x, w, s, tok, y);
-    } else if (t.k == 4096 && t.n == 2048) {
-        PipelinedBlockProjWide<4096, 2048> op; op.Run(x, w, s, tok, y);
-    } else if (t.k == 2048 && t.n == 512) {
-        PipelinedBlockProjSmall<2048, 512, 512> op; op.Run(x, w, s, tok, y);
-    } else if (t.k == 2048 && t.n == 256) {
-        PipelinedBlockProjSmall<2048, 256, 256> op; op.Run(x, w, s, tok, y);
+    if (t.rows == 8) {
+        DispatchBlockLinear<8>(t.k, t.n, x, w, s, tok, y);
+    } else {
+        DispatchBlockLinear<16>(t.k, t.n, x, w, s, tok, y);
     }
 }
