@@ -51,6 +51,13 @@ Battle-tested Ascend C / MicroAPI patterns and negative results applicable acros
 **Applies to**: Dense Q/K/V/O projections, FFN projections, LM head.
 - Keep `MBlk >= 64` and `W = 128` (`K=2048`) or `W = 64` (`K=4096`), 4-row interleaved `ReduceChunk8VF` (`rHalf = 0..1`, `<= 4` base ptrs, `DSB == 0`), and `Reg::MulAddDst` (`vmula`) inside the `g = 1..G-1` group loop.
 
+### Pattern 8 — Context-Agnostic Fused Paged FlashAttention (`X90FlashGqaPrefill`)
+**Applies to**: Long-context (`4K–128K+`) paged GQA/MHA Prefill without materializing `[T, max_context]` score or `attention_mask` tensors.
+- Fuse `PackGqa + WindowQk + WindowSoftmax + WindowPv` into a single paged online-softmax kernel reading native `FRACTAL_NZ` paged KV (`[max_pages, C1, page_size, C0]`) directly via a compact `pagesBuf` (`16 KiB` covers `4,096` pages = `128K`), pruning `attention_mask` completely from the Prefill graph (`effective_length` + `allQLen` define causal bounds).
+- On `dav-l300` where FP16×FP16 `Mmad` natively writes FP16 L0C, keep `L0C_S`/`L0C_dO` and double-buffered `L1_S[2]`/`L1_dO[2]` in `half`, and keep the cross-block online-softmax accumulator `L1_O[8]` in **FP32** (`512 KiB`) for exact rescaling across up to `2,048` KV blocks.
+- Run an 8-head Cube/Vector software pipeline (overlap Cube `QK(h+1)` with Vector `Softmax(h)`, and Cube `PV(h)` with Vector `RescaleAccum(h-1)`), double-buffer Q prologue and K/V L1 prefetch, and keep every `__simd_vf__` `<= 7` scalar params (single `PUSH_PB`).
+- **Measured gain**: cut CAModel steady-state latency from `4,888 → 2,192` cycles/head (`2.23×`), achieving `40.7 µs` per 16-head 64-token KV block on real KirinX90 silicon and eliminating 71 graph tasks across 40L (`814 → 743`).
+
 ---
 
 ## 2. Battle-Tested Negative Results & Real-Silicon Pitfalls (DO NOT REPEAT!)
@@ -72,3 +79,9 @@ Battle-tested Ascend C / MicroAPI patterns and negative results applicable acros
 | 13 | **Evaluating truncated 4L `top1` on exact-tie logits without checking 40L R2 gate** | On 4-layer truncated models, top-3 logits can be `0.2` apart and 1-ULP FP16 pairwise sum reordering flips 4L `top1` while remaining 100% deterministic. | Check layer-0 state `cos >= 0.9999999`, 4L determinism + `pad1==pad33`, and treat 40L R2 `4/4 top1` + `200`-token decode as the true semantic gate. |
 | 14 | **Concurrent `atc` builds on `<= 16 GiB` host VM** | Swap thrashing (`17 GiB+` swap) stalls compilation for hours. | Strictly serialize `atc` builds (`TE_PARALLEL_COMPILER=2` for 40L, `4` for 4L). |
 | 15 | **Compiling `>5 GiB` `--external_weight=2` models with stock CANN 9.3.0 `libge_common_base.so`** | Fails board load (`ccGetUpdateBaseAddrTbe failed for opid:0, offset:16`). | Always use source-patched `libge_common_base.so` + live `/proc/maps` check + post-ATC `raw_var_args==0` audit. |
+| 16 | **`AscendC::Mmad(LocalTensor<float>, half, half)` on `dav-l300`** | Silently compiles to **0 instructions** (`MmadCal(__cc__ float*, ...)` is an assert stub on `dav-l300`), leaving garbage in L0C! | Use native `half` L0C (`Mmad(LocalTensor<half>, ...)` + `Fixpipe<half, half, CFG_ROW_MAJOR>`) and promote to FP32 in UB/L1 when accumulating across blocks. |
+| 17 | **4 back-to-back `DIST_PACK_B32` `VSTI` instructions in one `VLOOPV2` body** | Freezes `veccore0` on `dav-l300` (seen in `FinalizeNormalize16x256VF`). | Keep `<= 2` `DIST_PACK_B32` `VSTI`s per `VLOOPV2` iteration (use a clean inner loop). |
+| 18 | **`> 7` scalar parameters on `__simd_vf__` on `dav-l300`** | Compiler emits 2 back-to-back `PUSH_PB` instructions and hangs `dav-l300`! | Keep every `__simd_vf__` `<= 7` scalar params (fold derived pointers/constants inside VF; verify 1 `PUSH_PB` via `llvm-objdump -d`). |
+| 19 | **Unaligned 4-byte UB `RV_VSTI` (`DIST_NORM_B32`) inside VF** | `RV_VSTI` requires 32-byte UB alignment even with `MaskPattern::VL1` (unlike `RV_VLDI` `DIST_BRC_B32` which accepts 4-byte offsets). | Accumulate scalar row results in vector registers via `Reg::Select` + vector row counter (`vRow += 1/2`, never scalar loop counter `r` inside `VLOOPV2`) and issue a single 64-lane vector epilogue. |
+| 20 | **`VEXP.f32(-INF)` on `dav-l300`** | Produces `NaN`, which `VCVTFF SAT` converts to `+65504.0`! | Initialize online-softmax running max to `-1e20f` (never `-FLT_MAX`) and clamp `exp` inputs `>= -88.0f`. |
+| 21 | **Running large persistent KV/state tensors without `SetCacheStatus(2)`** | `OH_NNExecutor_RunSync` flushes/invalidates the full static buffer every chunk (`~10–14 ms/chunk` per `256 MiB`, regressing short-prompt `1K` latency massively). | Call `INDTensorBuffer::SetCacheStatus(2)` on persistent NPU-resident `RefData` state buffers after chunk 0 (verify logits + all states bit-exact). |

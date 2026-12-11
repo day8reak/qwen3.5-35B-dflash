@@ -12,10 +12,11 @@ Everything needed to deploy and reproduce real-board accuracy/latency measuremen
    - Full-layer Prefill OMCs for all delivered chunk widths (e.g., `T64`, `T128`, `T256`) + `T1` Decode OMC (+ Draft/Verify OMCs if speculative decoding is included).
    - Explicit mapping table linking each `.omc` to its exact `weight/SubGraph_*.weight` directory, byte size, and SHA-256 (explicitly note when multiple widths share one identical weight file).
    - Attached `audit.json` proving `missing_count == 0`, `kernel_mismatches == 0`, `ok_fc_refs == total_fc_refs`, `raw_var_args == 0`, and compiler/GE library provenance (`sha256` + live `/proc/maps`).
-2. **Inference Engine Patch (`cann-local-lm`, Optional) & Execution Scope**
+2. **Inference Engine Patch (`cann-local-lm`, Optional) & Stock Reproducibility**
+   - **Zero-patch stock reproducibility target**: the delivery bundle MUST be directly reproducible by any third party who only has **stock upstream `cann-local-lm`** — no hidden scripts, no custom engine forks, no workstation-specific paths or device serial numbers.
    - Explicitly label in every board test report whether measurements used a **bare executor** or the **full request pipeline**.
-   - If running on **stock `cann-local-lm`**: record the exact verified upstream commit/version; no patch needed.
-   - If engine changes are required: attach minimal upstream-mergeable patches, applicable upstream commit, stock reproducer, rationale, and regression results. Keep generic interfaces named by behavior, tag model-specific code with applicable model & format, and document valid-length and state-ownership contracts in comments.
+   - When running on **stock `cann-local-lm`**: record the exact verified upstream commit/version, include the self-contained model adapter (`runtime/*.{h,cpp}` + `CMakeLists.txt`) calling only public `hiai::` / `cann_local_lm::engine` APIs, and provide copy-pasteable build and run commands.
+   - Only if engine changes are strictly unavoidable: attach minimal upstream-mergeable patches, applicable upstream commit, stock reproducer, rationale, and regression results. Keep generic interfaces named by behavior, tag model-specific code with applicable model & format, and document valid-length and state-ownership contracts in comments.
 3. **Board Runner Scripts, Source & Exact Reproducible Commands**
    - Commands covering: power mode verification, model + external weight loading, Prefill → Decode state handoff, unprofiled `PREFILL_READY_TO_FIRST_TOKEN_MS` & `DECODE_TOKENS_PER_SEC` benchmarking (`>= 3` passes), multi-pass `pad65` determinism (`pad=1` repeats + `pad=1 vs pad=33`), reference logits comparison, memory telemetry, and separate `.prof` capture.
 
@@ -69,4 +70,5 @@ Before publishing any release zip/tarball:
 - [ ] **4L Multi-Pass Determinism**: `>= 3–5×` repeats on full chunk (`1024tok`) and tail (`pad65`, `pad=1` & `pad=33`), all logits + states `bit_equal=True, max_abs=0`; `pad=1 == pad=33` on logits + states + valid KV; cross-width `T64 == T128 == T256` bit-equal.
 - [ ] **Full-Model Compilation & Audit**: fresh source vendor → full-layer export → ATC with verified GE `.so` → `missing=0, mismatches=0, fc_ok==total, raw_var=0`.
 - [ ] **Full-Model Real-Board Acceptance**: power mode locked before & after, profiling OFF, `>= 3` passes deterministic 200-token decode, `>= 3×` repeat `pad65` bit-exact FP32 logits, `pad1 == pad33`, `top1` accuracy vs reference, memory telemetry, separate `.prof` table, zero regressions across all supported widths.
+- [ ] **Stock `cann-local-lm` End-to-End Reproducibility**: anyone with stock upstream `cann-local-lm` (at the documented commit) can compile `runtime/` via `CMakeLists.txt` and run model + external weight loading, Prefill → Decode state handoff, and greedy generation using only the delivered bundle & README commands (zero hardcoded local paths/SNs).
 - [ ] **Clean Packaging & Smoke Test**: `SHA256SUMS` verified, unzipped `build_vendor.sh` smoke test passed, no `.omc`/`.weight` inside source zip, no `__pycache__`/`*.pyc`/dead ops in GitHub commit.
