@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -25,51 +26,83 @@ static std::vector<int32_t> ReadPrompt(const char* path)
     return ids;
 }
 
+static int ReadCount(const char* value)
+{
+    const std::string requested(value);
+    std::size_t parsed = 0;
+    const int count = std::stoi(requested, &parsed);
+    if (count < 1 || parsed != requested.size()) throw std::invalid_argument("Invalid max-new-tokens");
+    return count;
+}
+
 int main(int argc, char** argv)
 {
-    if (argc != 7) {
-        std::cerr << "Usage: generate prefill.omc prefill-weights decode.omc decode-weights prompt.i32 max-new-tokens\n";
+    const bool resident = argc > 1 && std::string(argv[1]) == "--resident";
+    if ((resident && argc < 5) || (!resident && argc != 7)) {
+        std::cerr << "Usage: generate prefill.omc prefill-weights decode.omc decode-weights prompt.i32 max-new-tokens\n"
+                  << "       generate --resident paired-directory max-new-tokens prompt.i32 [prompt.i32 ...]\n";
         return 2;
     }
     try {
-        const auto prompt = ReadPrompt(argv[5]);
-        const std::string requested(argv[6]);
-        std::size_t parsed = 0;
-        const int count = std::stoi(requested, &parsed);
-        if (count < 1 || parsed != requested.size()) throw std::invalid_argument("Invalid max-new-tokens");
-        std::size_t limit = static_cast<std::size_t>(count);
-        lm::Sampler sampler(model::kVocabulary);
-        lm::SamplingParams greedy;
-        std::vector<lm::TokenId> output;
-        model::RequestState state;
-        auto sample = [&](model::TargetGraph& graph) {
-            lm::TokenId token;
-            if (!sampler.Sample(graph.Logits(), 0, greedy, output, &token).ok())
-                throw std::runtime_error("Cannot sample logits");
-            output.push_back(token);
-            std::cout << "TOKEN " << token << std::endl;
-            return output.size() >= limit || token == 248044 || token == 248046;
-        };
+        const int count = ReadCount(resident ? argv[3] : argv[6]);
+        const std::string directory = resident ? argv[2] : "";
+        const std::string prePath = resident ? directory + "/prefill.omc" : argv[1];
+        const std::string preWeights = resident ? directory + "/weight" : argv[2];
+        const std::string decPath = resident ? directory + "/decode.omc" : argv[3];
+        const std::string decWeights = resident ? preWeights : argv[4];
+        if (resident && !std::ifstream(preWeights + "/weight_0.weight", std::ios::binary))
+            throw std::runtime_error("Use a verified pair produced by check_shared_pair.py --deploy");
 
-        {
-            model::TargetGraph prefill(argv[1], argv[2], model::kAutoRows, state);
-            if (prompt.size() > static_cast<std::size_t>(prefill.Context()))
-                throw std::invalid_argument("Prompt exceeds Prefill context length");
-            limit = std::min<std::size_t>(count, static_cast<std::size_t>(prefill.Context()) - prompt.size() + 1);
-            const std::size_t width = static_cast<std::size_t>(prefill.Rows());
-            for (std::size_t offset = 0; offset < prompt.size(); offset += width) {
-                const int valid = static_cast<int>(std::min<std::size_t>(width, prompt.size() - offset));
-                const bool last_chunk = (offset + static_cast<std::size_t>(valid) >= prompt.size());
-                prefill.Forward(prompt.data() + offset, valid, 1, last_chunk);
+        // The borrower must be destroyed before its source, and both before the state.
+        model::RequestState state;
+        std::unique_ptr<model::TargetGraph> prefill, decode;
+        const int first = resident ? 4 : 5;
+        const int end = resident ? argc : 6;
+        for (int index = first; index < end; ++index) {
+            const auto prompt = ReadPrompt(argv[index]);
+            if (!prefill) {
+                prefill = std::make_unique<model::TargetGraph>(prePath, model::kAutoRows, state);
+                if (resident) {
+                    // HiAI checks each graph's declared footprint before shared weights are resolved.
+                    decode = std::make_unique<model::TargetGraph>(decPath, 1, state, prefill->ShareSourceId());
+                }
+                prefill->LoadWeights(preWeights);
+                if (resident) decode->LoadWeights(decWeights);
+            } else {
+                state.Reset();
             }
-            if (sample(prefill)) return 0;
-        }
-        model::TargetGraph decode(argv[3], argv[4], 1, state);
-        limit = std::min<std::size_t>(limit, static_cast<std::size_t>(decode.Context()) - prompt.size() + 1);
-        while (output.size() < limit) {
-            const auto next_input = static_cast<int32_t>(output.back());
-            decode.Forward(&next_input, 1);
-            if (sample(decode)) break;
+            if (prompt.size() > static_cast<std::size_t>(prefill->Context()))
+                throw std::invalid_argument("Prompt exceeds Prefill context length");
+            std::size_t limit = std::min<std::size_t>(count, prefill->Context() - prompt.size() + 1);
+            if (end - first > 1) std::cout << "REQUEST " << index - first << std::endl;
+            lm::Sampler sampler(model::kVocabulary);
+            lm::SamplingParams greedy;
+            std::vector<lm::TokenId> output;
+            auto sample = [&](model::TargetGraph& graph) {
+                lm::TokenId token;
+                if (!sampler.Sample(graph.Logits(), 0, greedy, output, &token).ok())
+                    throw std::runtime_error("Cannot sample logits");
+                output.push_back(token);
+                std::cout << "TOKEN " << token << std::endl;
+                return output.size() >= limit || token == 248044 || token == 248046;
+            };
+            const auto width = static_cast<std::size_t>(prefill->Rows());
+            for (std::size_t offset = 0; offset < prompt.size(); offset += width) {
+                const int valid = static_cast<int>(std::min(width, prompt.size() - offset));
+                prefill->Forward(prompt.data() + offset, valid, 1, offset + valid == prompt.size());
+            }
+            if (sample(*prefill)) continue;
+            if (!resident) {
+                prefill.reset();
+                decode = std::make_unique<model::TargetGraph>(decPath, decWeights, 1, state);
+            }
+            if (prompt.size() >= static_cast<std::size_t>(decode->Context())) continue;
+            limit = std::min<std::size_t>(limit, decode->Context() - prompt.size() + 1);
+            while (output.size() < limit) {
+                const auto next = static_cast<int32_t>(output.back());
+                decode->Forward(&next, 1);
+                if (sample(*decode)) break;
+            }
         }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

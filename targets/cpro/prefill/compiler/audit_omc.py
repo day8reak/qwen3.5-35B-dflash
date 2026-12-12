@@ -3,9 +3,8 @@
 Inspects IMOD container partitions 0 (GE ModelDef) and 2 (mobile task payloads)
 using only the Python standard library and the bundled GE protobuf descriptor:
   1. Verifies every mobile kernel task has a non-empty stub matching GE's selected binary.
-  2. Verifies every FileConstant operand in part type=2 kernel args was relocated
-     to `task_gen_weight_addr + fc.attr['offset'].i` and that zero args remain in
-     the un-remapped variable address range [0xc0_0000_0000, 0xd0_0000_0000).
+  2. Checks FileConstant addresses against the GE deployment layout, including
+     the mobile shared partition, and detects raw variable addresses.
 """
 import argparse
 from collections import Counter
@@ -18,6 +17,46 @@ import struct
 _HEADER_BYTES = 256
 _UINT32_MAX = (1 << 32) - 1
 _SCHEMA_PATH = Path(__file__).resolve().parent / "data/schema/torchair-ge-ir.pb"
+SHARED_OPS = ("X90ExpertUpQuant", "X90RoutedGmmFp32", "X90DecodeRoutedGmmFp32")
+
+
+def deployment_offsets(nodes):
+    """Reconstruct GE's two partitions from logical offsets, independent of task args."""
+    constants = {n.name: n for n in nodes.values() if n.type == "FileConstant"}
+    logical = {name: n.attr["offset"].i for name, n in constants.items()}
+    partitioned = [n for n in nodes.values() if "graphop_special_share_weight_size" in n.attr]
+    if not partitioned:
+        return logical, None
+    root, = partitioned
+    lengths = {}
+    for name, offset in logical.items():
+        length = constants[name].attr["length"].i
+        if length <= 0 or lengths.setdefault(offset, length) != length:
+            raise ValueError(f"Inconsistent FileConstant size at {offset}")
+    shared = set()
+    for op in nodes.values():
+        if op.type in SHARED_OPS:
+            for edge in op.input:
+                name = edge.rsplit(":", 1)[0]
+                if name in logical:
+                    shared.add(logical[name])
+    offsets = {}
+    end = 0
+    for source in sorted(lengths.keys() - shared):
+        offsets[source] = end
+        end += (lengths[source] + 511) & ~511
+    boundary = (end + 4095) & ~4095
+    end = boundary
+    for source in sorted(shared):
+        offsets[source] = end
+        end += (lengths[source] + 511) & ~511
+    if (not shared or boundary != root.attr["graphop_special_share_weight_offset"].i
+            or end - boundary != root.attr["graphop_special_share_weight_size"].i
+            or end != root.attr["graphop_weight_size"].i):
+        raise ValueError("Inferred shared partition disagrees with the compiled GraphOp")
+    return {name: offsets[old] for name, old in logical.items()}, {
+        "offset": boundary, "size": end - boundary, "shared_constants": len(shared),
+    }
 
 
 def _varint(data, offset):
@@ -217,6 +256,7 @@ def audit_omc(model_path: Path, include_tasks: bool = False) -> dict:
     # FileConstant relocation audit across all device tasks in part type=2.
     model_def = _load_model_def(top)
     nodes = {n.name: n for g in model_def.graph for n in g.op}
+    offsets, partition = deployment_offsets(nodes)
     weight_base = model_def.attr["task_gen_weight_addr"].i if "task_gen_weight_addr" in model_def.attr else 0
     total_fc_refs = 0
     ok_fc_refs = 0
@@ -238,7 +278,7 @@ def audit_omc(model_path: Path, include_tasks: bool = False) -> dict:
             src = nodes.get(edge.rsplit(":", 1)[0])
             if src is not None and src.type == "FileConstant":
                 total_fc_refs += 1
-                expected = weight_base + src.attr["offset"].i
+                expected = weight_base + offsets[src.name]
                 if j < len(args) and args[j] == expected:
                     ok_fc_refs += 1
                 elif len(bad_fc_samples) < 10:
@@ -277,6 +317,7 @@ def audit_omc(model_path: Path, include_tasks: bool = False) -> dict:
 
     report = {
         "model": str(model_path),
+        "partition": partition,
         "kernel_tasks": len(mobile_slots),
         "missing_count": len(missing),
         "checked_binary_selections": checked,

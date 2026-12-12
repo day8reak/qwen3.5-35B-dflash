@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "allops"))
 sys.path.insert(0, str(ROOT / "compiler"))
 from phase_sources import phase_sources
-from audit_omc import audit_omc
+from audit_omc import SHARED_OPS, audit_omc
 
 
 def checksum(path: Path) -> str:
@@ -195,7 +195,9 @@ def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
         (directory / combined).symlink_to(weights / combined)
     cmd = ["atc", "--framework=1", f"--soc_version={soc_version}", "--input_format=ND",
            "--external_weight=2", f"--model={air}", f"--output={output / phase}"]
-    ge_info = _run_atc_with_ge_lib(cmd, work, dict(env, ASCEND_CUSTOM_OPP_PATH=str(vendor)),
+    compile_env = dict(env, ASCEND_CUSTOM_OPP_PATH=str(vendor),
+                       GE_EXTERNAL_WEIGHT="2", GE_MOBILE_WEIGHT_SHARE_OPS=",".join(SHARED_OPS))
+    ge_info = _run_atc_with_ge_lib(cmd, work, compile_env,
                                    output / "atc.log", ge_lib)
     if checksum(air) != audit["sha256"]:
         raise RuntimeError("Compiler input AIR changed during compilation")
@@ -205,6 +207,12 @@ def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
     omc = output / f"{phase}.omc"
     sidecar, = weights.glob("SubGraph_*.weight")
     omc_report = audit_omc(omc)
+    partition = omc_report["partition"]
+    shared = weights / "weight_0.weight"
+    if (not partition or partition["shared_constants"] != 4 * layers
+            or sidecar.stat().st_size != partition["offset"]
+            or shared.stat().st_size != partition["size"]):
+        raise ValueError("Missing or inconsistent expert weight partition")
     rel = omc_report["relocation"]
     if omc_report["missing_count"] or omc_report["kernel_mismatches"]:
         raise RuntimeError(
@@ -228,6 +236,8 @@ def compile_export(phase: str, air: Path, output: Path, vendor: Path, env: dict,
         omc_sha256=checksum(omc),
         weight=sidecar.name,
         weight_bytes=sidecar.stat().st_size,
+        shared_weight=shared.name,
+        partition=partition,
         ge_common_base=ge_info,
         omc_audit={
             "kernel_tasks": omc_report["kernel_tasks"],

@@ -75,7 +75,36 @@ bool ResolveCacheStatusFromChunk0()
 }
 } // namespace
 
+void RequestState::Reset()
+{
+    Require(!banks[0].empty() && banks[0].size() == banks[1].size(), "Incomplete request state");
+    for (std::size_t i = 0; i < banks[0].size(); ++i) {
+        for (int bank = 0; bank < 2; ++bank) {
+            auto& tensor = banks[bank][i];
+            if (bank && tensor == banks[0][i]) continue;
+            tensor->SetCacheStatus(0);
+            std::memset(tensor->GetData(), 0, tensor->GetSize());
+        }
+    }
+    length = 0;
+    committed = 0;
+    cpu_dirty = true;
+}
+
+uint32_t TargetGraph::ShareSourceId() const
+{
+    const uint32_t id = ModelId();
+    Require(rows_ > 1 && id != 0, "Cannot share weights without a live Prefill model ID");
+    return id;
+}
+
 TargetGraph::TargetGraph(const std::string& path, const std::string& weights, int rows, RequestState& request)
+    : TargetGraph(path, rows, request)
+{
+    LoadWeights(weights);
+}
+
+TargetGraph::TargetGraph(const std::string& path, int rows, RequestState& request, uint32_t donor_id)
     : rows_(rows), request_(request), model_(hiai::CreateBuiltModel()), manager_(hiai::CreateModelManager())
 {
     Require(rows == kAutoRows || IsSupportedRows(rows), "Unsupported Target block size");
@@ -88,7 +117,11 @@ TargetGraph::TargetGraph(const std::string& path, const std::string& weights, in
     hiai::ModelInitOptions options;
     options.perfMode = hiai::PerfMode::EXTREME_HIGH;
     options.bandMode = hiai::PerfMode::UNSET;
-    if (rows_ == 1 && request.length > 0 && request.banks[0].size() >= 80) {
+    options.shareWeightsModelId = donor_id;
+    using Clock = std::chrono::steady_clock;
+    using Milliseconds = std::chrono::duration<double, std::milli>;
+    if (!donor_id && rows_ == 1 && request.length > 0 && request.banks[0].size() >= 80) {
+        auto start = Clock::now();
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (std::chrono::steady_clock::now() < deadline) {
             std::ifstream mem("/proc/meminfo");
@@ -101,6 +134,7 @@ TargetGraph::TargetGraph(const std::string& path, const std::string& weights, in
             if (ready) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
+        reclaim_wait_ms_ = Milliseconds(Clock::now() - start).count();
     }
     Require(manager_->Init(options, model_, nullptr) == hiai::SUCCESS, "Cannot initialize " + path);
 
@@ -136,6 +170,10 @@ TargetGraph::TargetGraph(const std::string& path, const std::string& weights, in
     context_ = max_pages * 32;
 
     const bool first_graph = request.banks[0].empty() && request.banks[1].empty();
+    if (donor_id) {
+        Require(!first_graph && rows_ == 1 && request.length == 0 && request.context == context_,
+                "Resident Decode requires an unused Prefill state with matching context");
+    }
     if (first_graph) {
         request.inplace_gqa_kv = ResolveInplaceGqaKv(request.inplace_gqa_kv);
     } else {
@@ -146,6 +184,7 @@ TargetGraph::TargetGraph(const std::string& path, const std::string& weights, in
             const Desc& dst_desc = ins[state_inputs_[i]];
             const Desc& src_desc = request.banks[request.committed][i]->GetTensorDesc();
             if (SameLayout(src_desc, dst_desc)) continue;
+            Require(!donor_id, "Resident graphs must have identical state layouts");
             Require(IsGqaState(i) && dst_desc.dataType == Type::FLOAT16 && src_desc.dataType == Type::FLOAT16 &&
                     src_desc.dims.size() == 4 && dst_desc.dims.size() == 4 &&
                     src_desc.dims[1] == 32 && src_desc.dims[2] == 32 && src_desc.dims[3] == 16 &&
@@ -229,7 +268,6 @@ TargetGraph::TargetGraph(const std::string& path, const std::string& weights, in
             }
         }
     }
-    Require(manager_->InitWeights(weights) == hiai::SUCCESS, "Cannot load weights from " + weights);
     if (first_graph) {
         request.banks = std::move(fresh);
         request.context = context_;
@@ -237,14 +275,24 @@ TargetGraph::TargetGraph(const std::string& path, const std::string& weights, in
     }
 }
 
+void TargetGraph::LoadWeights(const std::string& directory)
+{
+    Require(!weights_ready_, "Weights already loaded");
+    const auto start = std::chrono::steady_clock::now();
+    Require(manager_->InitWeights(directory) == hiai::SUCCESS, "Cannot load weights from " + directory);
+    weights_ready_ = true;
+    weight_load_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
 TargetGraph::~TargetGraph()
 {
-    manager_->DeinitWeights();
+    if (weights_ready_) manager_->DeinitWeights();
     manager_->DeInit();
 }
 
 void TargetGraph::Forward(const int32_t* tokens, int valid, int32_t pad_token, bool sync_states_to_cpu)
 {
+    Require(weights_ready_, "Load graph weights before inference");
     const int start = request_.length;
     Require(tokens && valid >= 1 && valid <= rows_ && start >= 0 && valid <= context_ - start,
             "Invalid Target block or context length");

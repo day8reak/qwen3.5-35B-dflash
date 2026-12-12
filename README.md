@@ -1,4 +1,12 @@
-# Kirin X90 外部直通环境
+# Qwen3.5-35B-A3B · 共享专家权重的 Prefill 与 Decode
+
+本分支提供 KirinX90 CPro 上 40 层 T64 Prefill 和 T1 Decode 的共享常驻实现。两张 64K 图共用 15.47 GiB 专家权重，使用原版 `cann-local-lm` 公开接口。
+
+1,024 输入、生成 200 个 token 时，首字到第二字的中位间隔从 8.746 秒降到 74.23 毫秒。首次请求的首字时间增加 1.56 秒，总耗时从 33.01 秒降至 25.89 秒。同进程后续请求总耗时为 18.37 秒。板测使用 HiAI 执行器和模型适配器。
+
+[源码、构建与板端运行](targets/cpro/prefill/README.md) · [性能、精度和配对审计](docs/reports/sharedWeight/README.md)
+
+## 基线环境与历史记录
 
 本分支从 `main` 建立，在 Linux 主机上使用公开的 CANN Toolkit 9.3.0 mobile-station、KirinX90 ops 和 OpenHarmony Native SDK，经 USB HDC 把 OMC 部署到 CPro。主机安装、WSL2 USB 恢复与设备回读均记录在 [X90 环境配置 skill](.skills/setup-x90-environment/SKILL.md)。[上游快速入门](https://gitcode.com/cann/cann-local-lm/blob/master/docs/zh/QUICKSTART.md)
 

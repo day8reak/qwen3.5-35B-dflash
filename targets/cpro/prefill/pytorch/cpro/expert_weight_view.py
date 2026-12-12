@@ -1,7 +1,7 @@
 """Expose the packed signed-W4 bytes in the carrier required by GroupedMatmulV555."""
 import torch
 
-def compact_gate_up_scales(encoded):
+def compact_expert_scales(encoded):
     """Preserve the FP32 value in the low word of each original CPro channel scale."""
     if encoded.dtype != torch.int64 or encoded.ndim != 3:
         raise ValueError("Expected a rank-three INT64 CPro group scale")
@@ -23,11 +23,11 @@ def bind_packed_bytes(model):
     assert banks > 0
     print('Bound packed expert byte views', banks, flush=True)
 
-def bind_prefill_gate_up_scales(model):
+def bind_expert_scales(model):
     """Preserve every original FP32 scale bit after the rest of the model has been cast."""
     for name, module in model.named_modules():
         if name.endswith('.mlp.experts'):
             for key in ('w13_scale', 'w2_scale'):
                 original = module.get_parameter(key).detach()
-                values = compact_gate_up_scales(original)
+                values = compact_expert_scales(original)
                 module.register_parameter(key, torch.nn.Parameter(values, requires_grad=False))

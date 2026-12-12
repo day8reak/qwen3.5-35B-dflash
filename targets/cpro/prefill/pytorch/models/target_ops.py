@@ -52,6 +52,8 @@ def linear(x, w, scale, token_scale):
 
 
 def expert_linear(x, w, scale, groups, token_scale):
+    if scale.dtype != torch.float32:
+        raise ValueError("Routed expert projections require FP32 group scales")
     return linear(x, w, scale, token_scale)
 
 

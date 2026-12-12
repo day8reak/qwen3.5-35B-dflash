@@ -371,9 +371,9 @@ def export_air(
     from cpro.export_contracts import half_model_preserving_qlinear_scales
     from models.modeling_qwen3_5_moe_hiai_cpro import Qwen3_5MoeGatedDeltaNet
     half_model_preserving_qlinear_scales(model_wrapper.model.eval(), CproQLinear)
-    if segment == 'cpro' and quant_mode == 'enable' and seq_len in (64, 128, 256):
-        from cpro.expert_weight_view import bind_prefill_gate_up_scales
-        bind_prefill_gate_up_scales(model_wrapper.model)
+    if segment == 'cpro' and quant_mode == 'enable':
+        from cpro.expert_weight_view import bind_expert_scales
+        bind_expert_scales(model_wrapper.model)
     for module in model_wrapper.model.modules():
         if isinstance(module, Qwen3_5MoeGatedDeltaNet):
             factor = -module.A_log.detach().float().exp()

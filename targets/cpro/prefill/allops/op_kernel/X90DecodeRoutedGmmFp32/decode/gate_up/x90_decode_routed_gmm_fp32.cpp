@@ -11,7 +11,7 @@ class EightExperts {
     TBuf<TPosition::CO1> c;
     GlobalTensor<int8_t> x;
     GlobalTensor<uint8_t> weight;
-    GlobalTensor<uint64_t> scale;
+    GlobalTensor<float> scale;
     GlobalTensor<int32_t> counts;
     GlobalTensor<float> ts;
     GlobalTensor<half> y;
@@ -39,21 +39,31 @@ class EightExperts {
         PipeBarrier<PIPE_ALL>();
     }
     __aicore__ inline void runTile(uint32_t expert,uint32_t row,uint32_t col){
-        auto dots=ub.Get<int32_t>();auto packed=dots[G*W].template ReinterpretCast<uint64_t>();auto halfOut=dots[3*G*W].template ReinterpretCast<half>();auto tokens=dots[3*G*W+W].template ReinterpretCast<float>();
+        auto dots = ub.Get<int32_t>();
+        auto scales = dots[G * W].template ReinterpretCast<float>();
+        auto halfOut = dots[2 * G * W].template ReinterpretCast<half>();
+        auto tokens = dots[2 * G * W + W].template ReinterpretCast<float>();
         uint32_t rowIn=Reuse?row:0;
-        DataCopy(packed,scale[(uint64_t)expert*G*N+col],{static_cast<uint16_t>(G),static_cast<uint16_t>(W/4),static_cast<uint16_t>((N-W)/4),0});
+        DataCopy(scales, scale[static_cast<uint64_t>(expert) * G * N + col],
+                 {static_cast<uint16_t>(G), static_cast<uint16_t>(W / 8),
+                  static_cast<uint16_t>((N - W) / 8), 0});
         for(uint32_t g=0;g<G;++g)product(expert,g,col,rowIn);
         DataCopy(dots,relay.Get<int32_t>()[rowIn*W],{static_cast<uint16_t>(G),static_cast<uint16_t>(W/8),static_cast<uint16_t>((Rows-1)*W/8),0});
         PipeBarrier<PIPE_ALL>();
-        auto dp=(__ubuf__ int32_t*)dots.GetPhyAddr();auto sp=(__ubuf__ float*)packed.GetPhyAddr();auto yp=(__ubuf__ half*)halfOut.GetPhyAddr();auto tp=(__ubuf__ float*)tokens[row].GetPhyAddr();
+        auto dp = (__ubuf__ int32_t*)dots.GetPhyAddr();
+        auto sp = (__ubuf__ float*)scales.GetPhyAddr();
+        auto yp = (__ubuf__ half*)halfOut.GetPhyAddr();
+        auto tp = (__ubuf__ float*)tokens[row].GetPhyAddr();
         __VEC_SCOPE__ {
             static constexpr Reg::CastTrait cvt={Reg::RegLayout::UNKNOWN,Reg::SatMode::UNKNOWN,Reg::MaskMergeMode::ZEROING,RoundMode::CAST_RINT};
             static constexpr Reg::CastTrait pack={Reg::RegLayout::ZERO,Reg::SatMode::SAT,Reg::MaskMergeMode::ZEROING,RoundMode::CAST_RINT};
-            auto all=Reg::CreateMask<float,Reg::MaskPattern::ALL>();Reg::RegTensor<int32_t> dot;Reg::RegTensor<float> tokens,value,ss,even,prod,acc;Reg::RegTensor<half> out;
+            auto all=Reg::CreateMask<float,Reg::MaskPattern::ALL>();Reg::RegTensor<int32_t> dot;Reg::RegTensor<float> tokens,value,ss,prod,acc;Reg::RegTensor<half> out;
             Reg::DataCopy<float,Reg::LoadDist::DIST_BRC_B32>(tokens,tp);
             for(uint16_t j=0;j<W;j+=64){
                 for(uint16_t g=0;g<G;++g){
-                    Reg::DataCopy(dot,dp+g*W+j);Reg::Cast<float,int32_t,cvt>(value,dot,all);Reg::DataCopy<float,Reg::LoadDist::DIST_DINTLV_B32>(ss,even,sp+2*(g*W+j));
+                    Reg::DataCopy(dot, dp + g * W + j);
+                    Reg::Cast<float,int32_t,cvt>(value, dot, all);
+                    Reg::DataCopy(ss, sp + g * W + j);
                     if(g){Reg::Mul(prod,value,ss,all);Reg::Add(acc,acc,prod,all);}else{Reg::Mul(acc,value,ss,all);}
                 }
                 Reg::Mul(prod,acc,tokens,all);Reg::Cast<half,float,pack>(out,prod,all);Reg::DataCopy<half,Reg::StoreDist::DIST_PACK_B32>(yp+j,out,all);
@@ -63,9 +73,9 @@ class EightExperts {
     }
 public:
     __aicore__ inline void run(GM_ADDR xx, GM_ADDR ww,GM_ADDR ss,GM_ADDR count,GM_ADDR token,GM_ADDR yy){
-        x.SetGlobalBuffer((__gm__ int8_t*)xx);weight.SetGlobalBuffer((__gm__ uint8_t*)ww);scale.SetGlobalBuffer((__gm__ uint64_t*)ss);counts.SetGlobalBuffer((__gm__ int32_t*)count);ts.SetGlobalBuffer((__gm__ float*)token);y.SetGlobalBuffer((__gm__ half*)yy);
-        TPipe pipe;pipe.InitBuffer(ub,(3*G*W+W+8+256)*4);pipe.InitBuffer(al1,K*16);pipe.InitBuffer(relay,Rows*W*G*4);pipe.InitBuffer(a,K*16);pipe.InitBuffer(b,65536);pipe.InitBuffer(c,65536);
-        auto header=ub.Get<int32_t>()[3*G*W+W];auto countsLocal=header[8];DataCopy(header.template ReinterpretCast<float>(),ts,8);DataCopy(countsLocal,counts,256);PipeBarrier<PIPE_ALL>();
+        x.SetGlobalBuffer((__gm__ int8_t*)xx);weight.SetGlobalBuffer((__gm__ uint8_t*)ww);scale.SetGlobalBuffer((__gm__ float*)ss);counts.SetGlobalBuffer((__gm__ int32_t*)count);ts.SetGlobalBuffer((__gm__ float*)token);y.SetGlobalBuffer((__gm__ half*)yy);
+        TPipe pipe;pipe.InitBuffer(ub,(2*G*W+W+8+256)*4);pipe.InitBuffer(al1,K*16);pipe.InitBuffer(relay,Rows*W*G*4);pipe.InitBuffer(a,K*16);pipe.InitBuffer(b,65536);pipe.InitBuffer(c,65536);
+        auto header=ub.Get<int32_t>()[2*G*W+W];auto countsLocal=header[8];DataCopy(header.template ReinterpretCast<float>(),ts,8);DataCopy(countsLocal,counts,256);PipeBarrier<PIPE_ALL>();
         if constexpr(Reuse)loadA(0);
         uint32_t base=0;
         for(uint32_t i=0;i<256 && base<8;++i){uint32_t n=countsLocal.GetValue(i);

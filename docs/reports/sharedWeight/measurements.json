@@ -1,0 +1,570 @@
+{
+  "run_id": "share-pd40-20261212T030931Z",
+  "base_commit": "88fbe7a16068c08a8400aa64da680e4fd993bd6a",
+  "engine_commit": "12de8120893c40593cda944bd5089e14a3a1cc6d",
+  "power_mode": 600,
+  "profiling": false,
+  "soc": "KirinX90",
+  "cann": "9.3.0",
+  "firmware": "HAD-W24 7.1.0.21(C00E2R13P1log)",
+  "config": {
+    "context": 65536,
+    "prefill_width": 64,
+    "decode_width": 1,
+    "CPRO_STATE_CACHE_STATUS": 4,
+    "CPRO_INPLACE_GQA_KV": 1
+  },
+  "sha256": {
+    "decode_output.py": "87033e45be24b0564b30208eac381833cff9a2011a408b89c63b1bf24bf5a563",
+    "generate": "bfb302b2696591fce7087030dfcea90a7a5bb830dc597a277d52a54d286cfaa4",
+    "input1024.bin": "6b896b37918e9851d36397cf775cc6ca64d653618a7957f7049d12b14e13408d",
+    "input65.bin": "ec81ee04fcd3e974c873125a388e05dace3721143deac6ae0afb6b7d2534997c",
+    "libc++_shared.so": "388e0df23d7bfddc2ea01b4e87f8dc359e33df1a7a44705e0a672609ee45b2f9",
+    "libcann_lm_engine.so": "32b8db8837ff79b836445ca2656a4c084f501200fc1a136def88382905ae181b",
+    "measure_shared_weights": "ad1cd256db24b8cc1774d7b302cb5d01e74ec393a69c36b3f47fa789624f717a",
+    "model/decode.omc": "94fba77ee95cb557169d80c5cc8a2b0b64740e817a4e09c6f941d68fa90c3082",
+    "model/prefill.omc": "23c2ac35910a8389f175f6014ca3cf6ec07fb668e0deece05de793c0bb6a72ac",
+    "model/weight/SubGraph_b86a276723aab80080b067ccf4656c3d8535d523627fd096cd3336e105f425d1.weight": "b86a276723aab80080b067ccf4656c3d8535d523627fd096cd3336e105f425d1",
+    "model/weight/SubGraph_f394d38c6cd9b86c952a19355cc663b5063939fbda788ec4ec9d101235808949.weight": "f394d38c6cd9b86c952a19355cc663b5063939fbda788ec4ec9d101235808949",
+    "model/weight/weight_0.weight": "41f691e6914a61b7bb5b2b460d2c450d0cecfa9fd2f8a580bca2591b6dc67c30",
+    "run_target.sh": "f18bc7fdc192bafe43e63eddf1d3938af0c5129b01982c47f48629273ca2a360"
+  },
+  "air_sha256": {
+    "prefill": "b7a374640d1eb3b9f52d19fc18f1e02904e90dbc02674143bcf18c1bd973510c",
+    "decode": "5666ba141e6638d3abf6bc88a622a164f317f8faa4676906ca1949d5124fe39b"
+  },
+  "ge_common_base_sha256": "307af4988f449007e18538d43b0e5b00d888fdd50212e090b9fc52b458cd1069",
+  "original_sha256": {
+    "decode/decode.omc": "5273f0c0283d573d918db916cb89455695fd3062ee8fda63f4a3ca62a41bb27b",
+    "decode/weight/SubGraph_c6b7dc80d87d7bf1417c37981f6d9e584a8e5080db5e3f4b12c36c9bb3bc69ea.weight": "c6b7dc80d87d7bf1417c37981f6d9e584a8e5080db5e3f4b12c36c9bb3bc69ea",
+    "prefill/t64.omc": "15c66391c1f3f6a28ca265b7681c80fa798c710b40e20f7e4fe0d4bce752f306",
+    "prefill/weight/SubGraph_1ea185f0a2b4e627ba38a24cbc7aa6eacb8990ff66691df54ddf94336b59e2c7.weight": "1ea185f0a2b4e627ba38a24cbc7aa6eacb8990ff66691df54ddf94336b59e2c7"
+  },
+  "shared_weight": {
+    "event": "LoadSpecialShareWeightOnClient",
+    "source_model_id": 1,
+    "borrower_model_id": 2,
+    "mem_info_count": 159
+  },
+  "samples": {
+    "original-0": [
+      {
+        "event": "MEM",
+        "phase": "initial",
+        "avail_kib": 24400896,
+        "rss_kib": 21004,
+        "hwm_kib": 21004
+      },
+      {
+        "event": "LOAD",
+        "phase": "prefill",
+        "id": 1,
+        "donor": 0,
+        "rows": 64,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 7024.95797,
+        "init_weights_ms": 6538.15172,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "prefill_ready",
+        "avail_kib": 6253568,
+        "rss_kib": 47928,
+        "hwm_kib": 66748
+      },
+      {
+        "event": "LOAD",
+        "phase": "decode",
+        "id": 2,
+        "donor": 0,
+        "rows": 1,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 8621.57203,
+        "init_weights_ms": 7023.96703,
+        "wait_ms": 1247.82344
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 5654528,
+        "rss_kib": 48520,
+        "hwm_kib": 105428
+      }
+    ],
+    "original-1": [
+      {
+        "event": "MEM",
+        "phase": "initial",
+        "avail_kib": 25650176,
+        "rss_kib": 21296,
+        "hwm_kib": 21296
+      },
+      {
+        "event": "LOAD",
+        "phase": "prefill",
+        "id": 1,
+        "donor": 0,
+        "rows": 64,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 5948.96797,
+        "init_weights_ms": 5435.10406,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "prefill_ready",
+        "avail_kib": 6354944,
+        "rss_kib": 49556,
+        "hwm_kib": 66884
+      },
+      {
+        "event": "LOAD",
+        "phase": "decode",
+        "id": 2,
+        "donor": 0,
+        "rows": 1,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 8511.10125,
+        "init_weights_ms": 6942.06141,
+        "wait_ms": 1224.03234
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 5642240,
+        "rss_kib": 61328,
+        "hwm_kib": 106980
+      }
+    ],
+    "original-2": [
+      {
+        "event": "MEM",
+        "phase": "initial",
+        "avail_kib": 25793536,
+        "rss_kib": 21340,
+        "hwm_kib": 21340
+      },
+      {
+        "event": "LOAD",
+        "phase": "prefill",
+        "id": 1,
+        "donor": 0,
+        "rows": 64,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 5960.57469,
+        "init_weights_ms": 5476.86953,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "prefill_ready",
+        "avail_kib": 6380544,
+        "rss_kib": 49656,
+        "hwm_kib": 66984
+      },
+      {
+        "event": "LOAD",
+        "phase": "decode",
+        "id": 2,
+        "donor": 0,
+        "rows": 1,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 7854.50438,
+        "init_weights_ms": 6524.26828,
+        "wait_ms": 1015.37125
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 5835776,
+        "rss_kib": 50276,
+        "hwm_kib": 106976
+      }
+    ],
+    "serial-0": [
+      {
+        "event": "MEM",
+        "phase": "initial",
+        "avail_kib": 26373120,
+        "rss_kib": 21612,
+        "hwm_kib": 21612
+      },
+      {
+        "event": "LOAD",
+        "phase": "prefill",
+        "id": 1,
+        "donor": 0,
+        "rows": 64,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 6987.57187,
+        "init_weights_ms": 6513.75078,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "prefill_ready",
+        "avail_kib": 7023616,
+        "rss_kib": 60384,
+        "hwm_kib": 67328
+      },
+      {
+        "event": "LOAD",
+        "phase": "decode",
+        "id": 2,
+        "donor": 0,
+        "rows": 1,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 7339.17984,
+        "init_weights_ms": 6150.93625,
+        "wait_ms": 814.86891
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 6316032,
+        "rss_kib": 58228,
+        "hwm_kib": 114352
+      }
+    ],
+    "serial-1": [
+      {
+        "event": "MEM",
+        "phase": "initial",
+        "avail_kib": 25899008,
+        "rss_kib": 21408,
+        "hwm_kib": 21408
+      },
+      {
+        "event": "LOAD",
+        "phase": "prefill",
+        "id": 1,
+        "donor": 0,
+        "rows": 64,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 6269.155,
+        "init_weights_ms": 5756.48484,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "prefill_ready",
+        "avail_kib": 6375424,
+        "rss_kib": 56960,
+        "hwm_kib": 67112
+      },
+      {
+        "event": "LOAD",
+        "phase": "decode",
+        "id": 2,
+        "donor": 0,
+        "rows": 1,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 6283.35828,
+        "init_weights_ms": 5102.43141,
+        "wait_ms": 817.21984
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 5820416,
+        "rss_kib": 59800,
+        "hwm_kib": 112992
+      }
+    ],
+    "serial-2": [
+      {
+        "event": "MEM",
+        "phase": "initial",
+        "avail_kib": 25354240,
+        "rss_kib": 21408,
+        "hwm_kib": 21408
+      },
+      {
+        "event": "LOAD",
+        "phase": "prefill",
+        "id": 1,
+        "donor": 0,
+        "rows": 64,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 5328.13391,
+        "init_weights_ms": 4854.44281,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "prefill_ready",
+        "avail_kib": 5744640,
+        "rss_kib": 60016,
+        "hwm_kib": 67104
+      },
+      {
+        "event": "LOAD",
+        "phase": "decode",
+        "id": 2,
+        "donor": 0,
+        "rows": 1,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 6081.34734,
+        "init_weights_ms": 4740.10203,
+        "wait_ms": 1022.17922
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 5731328,
+        "rss_kib": 60816,
+        "hwm_kib": 113992
+      }
+    ],
+    "shared-0": [
+      {
+        "event": "MEM",
+        "phase": "initial",
+        "avail_kib": 25763840,
+        "rss_kib": 21504,
+        "hwm_kib": 21504
+      },
+      {
+        "event": "LOAD",
+        "phase": "prefill",
+        "id": 1,
+        "donor": 0,
+        "rows": 64,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 6680.38953,
+        "init_weights_ms": 6264.04266,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "prefill_ready",
+        "avail_kib": 6010880,
+        "rss_kib": 62820,
+        "hwm_kib": 115476
+      },
+      {
+        "event": "LOAD",
+        "phase": "decode",
+        "id": 2,
+        "donor": 1,
+        "rows": 1,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 1181.01688,
+        "init_weights_ms": 969.49969,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "decode_ready",
+        "avail_kib": 4428800,
+        "rss_kib": 49516,
+        "hwm_kib": 115476
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 4392960,
+        "rss_kib": 50644,
+        "hwm_kib": 115476
+      }
+    ],
+    "shared-1": [
+      {
+        "event": "MEM",
+        "phase": "initial",
+        "avail_kib": 25994240,
+        "rss_kib": 21196,
+        "hwm_kib": 21196
+      },
+      {
+        "event": "LOAD",
+        "phase": "prefill",
+        "id": 1,
+        "donor": 0,
+        "rows": 64,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 6331.73266,
+        "init_weights_ms": 5869.26703,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "prefill_ready",
+        "avail_kib": 6283264,
+        "rss_kib": 58640,
+        "hwm_kib": 115224
+      },
+      {
+        "event": "LOAD",
+        "phase": "decode",
+        "id": 2,
+        "donor": 1,
+        "rows": 1,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 1252.39219,
+        "init_weights_ms": 1027.40812,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "decode_ready",
+        "avail_kib": 4387840,
+        "rss_kib": 49332,
+        "hwm_kib": 115224
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 4350976,
+        "rss_kib": 50088,
+        "hwm_kib": 115224
+      }
+    ],
+    "shared-2": [
+      {
+        "event": "MEM",
+        "phase": "initial",
+        "avail_kib": 25179136,
+        "rss_kib": 21468,
+        "hwm_kib": 21468
+      },
+      {
+        "event": "LOAD",
+        "phase": "prefill",
+        "id": 1,
+        "donor": 0,
+        "rows": 64,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 5186.48297,
+        "init_weights_ms": 4812.05859,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "prefill_ready",
+        "avail_kib": 5555200,
+        "rss_kib": 62632,
+        "hwm_kib": 115512
+      },
+      {
+        "event": "LOAD",
+        "phase": "decode",
+        "id": 2,
+        "donor": 1,
+        "rows": 1,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 1092.21891,
+        "init_weights_ms": 885.13984,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "decode_ready",
+        "avail_kib": 4049920,
+        "rss_kib": 55916,
+        "hwm_kib": 115512
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 4039680,
+        "rss_kib": 56360,
+        "hwm_kib": 115512
+      }
+    ],
+    "warm": [
+      {
+        "event": "MEM",
+        "phase": "initial",
+        "avail_kib": 25665536,
+        "rss_kib": 21356,
+        "hwm_kib": 21356
+      },
+      {
+        "event": "LOAD",
+        "phase": "prefill",
+        "id": 1,
+        "donor": 0,
+        "rows": 64,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 5648.29188,
+        "init_weights_ms": 5177.84516,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "prefill_ready",
+        "avail_kib": 6081536,
+        "rss_kib": 62660,
+        "hwm_kib": 115336
+      },
+      {
+        "event": "LOAD",
+        "phase": "decode",
+        "id": 2,
+        "donor": 1,
+        "rows": 1,
+        "layers": 40,
+        "context": 65536,
+        "load_ms": 1195.92531,
+        "init_weights_ms": 988.7775,
+        "wait_ms": 0.0
+      },
+      {
+        "event": "MEM",
+        "phase": "decode_ready",
+        "avail_kib": 4247552,
+        "rss_kib": 62656,
+        "hwm_kib": 115336
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 4233216,
+        "rss_kib": 62800,
+        "hwm_kib": 115336
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 4241408,
+        "rss_kib": 62788,
+        "hwm_kib": 115336
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 4231168,
+        "rss_kib": 62768,
+        "hwm_kib": 115336
+      },
+      {
+        "event": "MEM",
+        "phase": "after_decode",
+        "avail_kib": 4231168,
+        "rss_kib": 62768,
+        "hwm_kib": 115336
+      }
+    ]
+  }
+}
