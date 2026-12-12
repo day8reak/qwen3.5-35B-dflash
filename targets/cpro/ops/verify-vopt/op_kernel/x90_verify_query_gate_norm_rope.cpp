@@ -110,7 +110,7 @@ __simd_vf__ inline void NormAndRope16Heads(
 
 template<uint32_t kRows>
 __aicore__ inline void Run(GM_ADDR projected, GM_ADDR gamma, GM_ADDR pos, GM_ADDR cosTbl, GM_ADDR sinTbl,
-                           GM_ADDR qOut, GM_ADDR gOut) {
+                           GM_ADDR qOut, GM_ADDR gOut, uint32_t cosRows) {
     GlobalTensor<half> projGm, gammaGm, cosGm, sinGm, qOutGm, gOutGm;
     GlobalTensor<int32_t> posGm;
     projGm.SetGlobalBuffer((__gm__ half*)projected);
@@ -143,11 +143,16 @@ __aicore__ inline void Run(GM_ADDR projected, GM_ADDR gamma, GM_ADDR pos, GM_ADD
     PipeBarrier<PIPE_ALL>();
 
     int32_t posArr[16];
+    const int32_t maxPos = (cosRows > 0) ? static_cast<int32_t>(cosRows - 1u) : 0;
     for (uint32_t m = 0; m < kRows; ++m) {
-        int32_t p = posUB.GetValue(m);
-        if (p < 0) p = 0;
-        if (p >= 2048) p = 2047;
-        posArr[m] = p;
+        if (cosRows == kRows) {
+            posArr[m] = static_cast<int32_t>(m);
+        } else {
+            int32_t p = posUB.GetValue(m);
+            if (p < 0) p = 0;
+            if (p > maxPos) p = maxPos;
+            posArr[m] = p;
+        }
     }
 
     const DataCopyParams extract{static_cast<uint16_t>(kHeads), static_cast<uint16_t>(kHeadDim / 16),
@@ -163,8 +168,8 @@ __aicore__ inline void Run(GM_ADDR projected, GM_ADDR gamma, GM_ADDR pos, GM_ADD
     WaitFlag<HardEvent::MTE3_MTE2>(2);
     DataCopy(qBase[0], projGm[0], extract);
     DataCopy(gBase[0], projGm[kHeadDim], extract);
-    DataCopy(cosBase[0], cosGm[posArr[0] * 64], 64);
-    DataCopy(sinBase[0], sinGm[posArr[0] * 64], 64);
+    DataCopy(cosBase[0], cosGm[static_cast<uint64_t>(posArr[0]) * 64u], 64);
+    DataCopy(sinBase[0], sinGm[static_cast<uint64_t>(posArr[0]) * 64u], 64);
     SetFlag<HardEvent::MTE2_V>(0);
     SetFlag<HardEvent::MTE2_MTE3>(2);
 
@@ -177,8 +182,8 @@ __aicore__ inline void Run(GM_ADDR projected, GM_ADDR gamma, GM_ADDR pos, GM_ADD
             WaitFlag<HardEvent::MTE3_MTE2>(2 + nxt);
             DataCopy(qBase[nxt * kTokWords], projGm[baseOff], extract);
             DataCopy(gBase[nxt * kTokWords], projGm[baseOff + kHeadDim], extract);
-            DataCopy(cosBase[nxt * 64], cosGm[posArr[m + 1] * 64], 64);
-            DataCopy(sinBase[nxt * 64], sinGm[posArr[m + 1] * 64], 64);
+            DataCopy(cosBase[nxt * 64], cosGm[static_cast<uint64_t>(posArr[m + 1]) * 64u], 64);
+            DataCopy(sinBase[nxt * 64], sinGm[static_cast<uint64_t>(posArr[m + 1]) * 64u], 64);
             SetFlag<HardEvent::MTE2_V>(nxt);
             SetFlag<HardEvent::MTE2_MTE3>(2 + nxt);
         }
@@ -216,8 +221,8 @@ extern "C" __global__ __aicore__ void x90_verify_query_gate_norm_rope(
     (void)workspace;
     GET_TILING_DATA(t, tiling);
     if (t.rows == 8) {
-        VerifyQGNormRope::Run<8>(projected, gamma, pos, cos_tbl, sin_tbl, query, gate);
+        VerifyQGNormRope::Run<8>(projected, gamma, pos, cos_tbl, sin_tbl, query, gate, t.cosRows);
     } else {
-        VerifyQGNormRope::Run<16>(projected, gamma, pos, cos_tbl, sin_tbl, query, gate);
+        VerifyQGNormRope::Run<16>(projected, gamma, pos, cos_tbl, sin_tbl, query, gate, t.cosRows);
     }
 }

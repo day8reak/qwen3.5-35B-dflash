@@ -89,23 +89,35 @@ ge::graphStatus tile_attn_v2(gert::TilingContext* c) {
     return finish(c, d, 1);
 }
 
-// 4. X90VerifyFlatAttentionV3 (in-place L1 KV patch, M in {8, 16})
+// 4. X90VerifyFlatAttentionV3 (in-place L1 KV patch + single-pass L1 superblock, M in {8, 16}, maxPages <= 4096 [up to 128K!])
 ge::graphStatus infer_attn_v3(gert::InferShapeContext* c) {
     auto q = c->GetInputShape(0);
+    auto kc = c->GetInputShape(1);
+    auto mk = c->GetInputShape(5);
     if (!q || q->GetDimNum() != 3 || q->GetDim(1) != 16 || q->GetDim(2) != 256) return ge::GRAPH_FAILED;
+    if (!kc || kc->GetDimNum() != 4 || kc->GetDim(1) != 32 || kc->GetDim(2) != 32 || kc->GetDim(3) != 16) return ge::GRAPH_FAILED;
     int64_t rows = q->GetDim(0);
-    if (rows != 16 && rows != 8) return ge::GRAPH_FAILED;
-    if (!eq(c->GetInputShape(1), {64, 32, 32, 16}) ||
-        !eq(c->GetInputShape(2), {64, 32, 32, 16}) ||
+    int64_t num_pages = kc->GetDim(0);
+    if ((rows != 16 && rows != 8) || num_pages < 1 || num_pages > 4096) return ge::GRAPH_FAILED;
+    if (!mk || mk->GetDimNum() != 2 || mk->GetDim(0) != rows ||
+        (mk->GetDim(1) != 2048 && mk->GetDim(1) != 32 && mk->GetDim(1) != 1)) return ge::GRAPH_FAILED;
+    if (!eq(c->GetInputShape(2), {num_pages, 32, 32, 16}) ||
         !eq(c->GetInputShape(3), {rows, 512}) ||
         !eq(c->GetInputShape(4), {rows, 512}) ||
-        !eq(c->GetInputShape(5), {rows, 2048}) ||
-        !eq(c->GetInputShape(6), {64}) ||
+        !eq(c->GetInputShape(6), {num_pages}) ||
         !eq(c->GetInputShape(7), {1}) ||
         !eq(c->GetInputShape(8), {1}) ||
         !eq(c->GetInputShape(9), {1})) return ge::GRAPH_FAILED;
     put(c->GetOutputShape(0), {rows, 4096});
     return ge::GRAPH_SUCCESS;
+}
+ge::graphStatus tile_attn_v3(gert::TilingContext* c) {
+    uint32_t rows = static_cast<uint32_t>(c->GetInputShape(0)->GetStorageShape().GetDim(0));
+    uint32_t max_pages = static_cast<uint32_t>(c->GetInputShape(1)->GetStorageShape().GetDim(0));
+    optiling::X90VerifyFlatAttentionV3TilingData d;
+    d.set_rows(rows);
+    d.set_maxPages(max_pages);
+    return finish(c, d, 1);
 }
 
 // 5. X90Chunk16PredictRanks (PredictV2, M in {8, 16})
@@ -407,28 +419,43 @@ ge::graphStatus infer_gate_mul_q(gert::InferShapeContext* c) {
     return ge::GRAPH_SUCCESS;
 }
 
-// 23. X90VerifyQueryGateNormRope (M in {8, 16})
+// 23. X90VerifyQueryGateNormRope (M in {8, 16}; cos/sin either [M, 64] direct or [maxCtx, 64] indexed)
 ge::graphStatus infer_qg_norm_rope(gert::InferShapeContext* c) {
     auto x = c->GetInputShape(0);
+    auto ct = c->GetInputShape(3);
     if (!x || x->GetDimNum() != 2 || x->GetDim(1) != 8192) return ge::GRAPH_FAILED;
+    if (!ct || ct->GetDimNum() != 2 || ct->GetDim(1) != 64) return ge::GRAPH_FAILED;
     int64_t rows = x->GetDim(0);
+    int64_t cos_rows = ct->GetDim(0);
     if (rows != 16 && rows != 8) return ge::GRAPH_FAILED;
+    if (cos_rows != rows && cos_rows < 2048) return ge::GRAPH_FAILED;
     if (!eq(c->GetInputShape(1), {256}) || !eq(c->GetInputShape(2), {rows}) ||
-        !eq(c->GetInputShape(3), {2048, 64}) || !eq(c->GetInputShape(4), {2048, 64})) return ge::GRAPH_FAILED;
+        !eq(c->GetInputShape(4), {cos_rows, 64})) return ge::GRAPH_FAILED;
     put(c->GetOutputShape(0), {rows, 16, 256});
     put(c->GetOutputShape(1), {rows, 4096});
     return ge::GRAPH_SUCCESS;
 }
+template<class T> ge::graphStatus tile_rope(gert::TilingContext* c) {
+    uint32_t rows = static_cast<uint32_t>(c->GetInputShape(0)->GetStorageShape().GetDim(0));
+    uint32_t cos_rows = static_cast<uint32_t>(c->GetInputShape(3)->GetStorageShape().GetDim(0));
+    T d;
+    d.set_rows(rows);
+    d.set_cosRows(cos_rows);
+    return finish(c, d, 1);
+}
 
-// 24. X90VerifyHeadNormRope (K, H=2, M in {8, 16})
+// 24. X90VerifyHeadNormRope (K, H=2, M in {8, 16}; cos/sin either [M, 64] direct or [maxCtx, 64] indexed)
 ge::graphStatus infer_head_norm_rope(gert::InferShapeContext* c) {
     auto x = c->GetInputShape(0);
-    if (!x) return ge::GRAPH_FAILED;
+    auto ct = c->GetInputShape(3);
+    if (!x || !ct || ct->GetDimNum() != 2 || ct->GetDim(1) != 64) return ge::GRAPH_FAILED;
     int64_t rows = x->GetDim(0);
+    int64_t cos_rows = ct->GetDim(0);
     if (rows != 16 && rows != 8) return ge::GRAPH_FAILED;
+    if (cos_rows != rows && cos_rows < 2048) return ge::GRAPH_FAILED;
     if (!(eq(x, {rows, 512}) || eq(x, {rows, 2, 256}))) return ge::GRAPH_FAILED;
     if (!eq(c->GetInputShape(1), {256}) || !eq(c->GetInputShape(2), {rows}) ||
-        !eq(c->GetInputShape(3), {2048, 64}) || !eq(c->GetInputShape(4), {2048, 64})) return ge::GRAPH_FAILED;
+        !eq(c->GetInputShape(4), {cos_rows, 64})) return ge::GRAPH_FAILED;
     put(c->GetOutputShape(0), {rows, 512});
     return ge::GRAPH_SUCCESS;
 }
@@ -519,7 +546,7 @@ class X90VerifyFlatAttentionV3 : public OpDef { public: explicit X90VerifyFlatAt
     Input("length").ParamType(REQUIRED).DataType({ge::DT_INT64}).Format({ge::FORMAT_ND});
     Output("context").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
     SetInferShape(infer_attn_v3); SetInferDataType(dtype_half);
-    AICore().SetTiling(tile_rows0<optiling::X90VerifyFlatAttentionV3TilingData>); AICore().AddConfig("kirinx90");
+    AICore().SetTiling(tile_attn_v3); AICore().AddConfig("kirinx90");
 }}; OP_ADD(X90VerifyFlatAttentionV3);
 
 class X90Chunk16PredictRanks : public OpDef { public: explicit X90Chunk16PredictRanks(const char* n) : OpDef(n) {
@@ -721,7 +748,7 @@ class X90VerifyQueryGateNormRope : public OpDef { public: explicit X90VerifyQuer
     Output("query").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
     Output("gate").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
     SetInferShape(infer_qg_norm_rope); SetInferDataType(dtype_2half);
-    AICore().SetTiling(tile_rows0<optiling::X90VerifyQueryGateNormRopeTilingData>); AICore().AddConfig("kirinx90");
+    AICore().SetTiling(tile_rope<optiling::X90VerifyQueryGateNormRopeTilingData>); AICore().AddConfig("kirinx90");
 }}; OP_ADD(X90VerifyQueryGateNormRope);
 
 class X90VerifyHeadNormRope : public OpDef { public: explicit X90VerifyHeadNormRope(const char* n) : OpDef(n) {
@@ -732,7 +759,7 @@ class X90VerifyHeadNormRope : public OpDef { public: explicit X90VerifyHeadNormR
     Input("sin_tbl").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
     Output("y").ParamType(REQUIRED).DataType({ge::DT_FLOAT16}).Format({ge::FORMAT_ND});
     SetInferShape(infer_head_norm_rope); SetInferDataType(dtype_half);
-    AICore().SetTiling(tile_rows0<optiling::X90VerifyHeadNormRopeTilingData>); AICore().AddConfig("kirinx90");
+    AICore().SetTiling(tile_rope<optiling::X90VerifyHeadNormRopeTilingData>); AICore().AddConfig("kirinx90");
 }}; OP_ADD(X90VerifyHeadNormRope);
 
 class X90EmbedDequant : public OpDef { public: explicit X90EmbedDequant(const char* n) : OpDef(n) {

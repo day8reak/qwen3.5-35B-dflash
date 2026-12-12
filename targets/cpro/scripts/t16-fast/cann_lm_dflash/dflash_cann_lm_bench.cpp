@@ -250,7 +250,7 @@ struct LmModel {
     std::unordered_map<std::string, size_t> in_by_name;
     bool has_ext_weights = false;
 
-    double Load(const std::string& dir, const std::string& name, bool alloc_io = true) {
+    double Load(const std::string& dir, const std::string& name, bool alloc_io = true, bool skip_large_kv_out = false) {
         auto t0 = Clock::now();
         std::string omc_path = dir + "/" + name + ".omc";
         std::string wdir = dir + "/weight";
@@ -284,6 +284,9 @@ struct LmModel {
         }
         for (size_t i = 0; i < out_descs.size(); i++) {
             if (alloc_io) {
+                const auto& d = out_descs[i].dims;
+                bool is_large_kv = skip_large_kv_out && d.size() == 4u && d[0] >= 64 && d[1] == 32 && d[2] == 32 && d[3] == 16;
+                if (is_large_kv) continue; // Aliased in-place to input KV tensor (saves 1.25 GiB ION at 64K!)
                 outputs[i] = hiai::CreateNDTensorBuffer(out_descs[i]);
                 Require(outputs[i] && outputs[i]->GetData(), "Allocate output failed: " + out_descs[i].tensorName);
             }
@@ -382,6 +385,60 @@ void BuildDraftRope(uint16_t* cos_tbl, uint16_t* sin_tbl, int max_pos = kContext
             cos_tbl[pos * 128 + 64 + i] = c;
             sin_tbl[pos * 128 + i] = s;
             sin_tbl[pos * 128 + 64 + i] = s;
+        }
+    }
+}
+
+float F16ToF32(uint16_t bits) {
+#if defined(__aarch64__) && defined(__ARM_FP16_FORMAT_IEEE)
+    __fp16 h;
+    std::memcpy(&h, &bits, 2);
+    return static_cast<float>(h);
+#else
+    uint32_t sign = (static_cast<uint32_t>(bits) & 0x8000u) << 16;
+    uint32_t exp  = (bits >> 10) & 0x1fu;
+    uint32_t mant = bits & 0x3ffu;
+    uint32_t u = 0;
+    if (exp == 0) {
+        if (mant == 0) {
+            u = sign;
+        } else {
+            int e = -14;
+            while ((mant & 0x400u) == 0) { mant <<= 1; e--; }
+            mant &= 0x3ffu;
+            u = sign | (static_cast<uint32_t>(e + 127) << 23) | (mant << 13);
+        }
+    } else if (exp == 31) {
+        u = sign | 0x7f800000u | (mant << 13);
+    } else {
+        u = sign | ((exp + 112u) << 23) | (mant << 13);
+    }
+    float f = 0.0f;
+    std::memcpy(&f, &u, 4);
+    return f;
+#endif
+}
+
+// Compute Qwen3.5 Target partial RoPE (rotary_dim=64, theta=1e7) in FP64 -> FP16 for arbitrary pos[0..win-1] (up to 262K+).
+void FillVerifyRope64(const int32_t* pos, int win, uint16_t* cos_out, uint16_t* sin_out) {
+    static double freq[32];
+    static bool init = false;
+    if (!init) {
+        for (int i = 0; i < 32; i++) freq[i] = 1.0 / std::pow(10000000.0, (2.0 * i) / 64.0);
+        init = true;
+    }
+    for (int r = 0; r < win; r++) {
+        double p = static_cast<double>(pos[r]);
+        uint16_t* cr = cos_out + static_cast<size_t>(r) * 64u;
+        uint16_t* sr = sin_out + static_cast<size_t>(r) * 64u;
+        for (int i = 0; i < 32; i++) {
+            double ang = p * freq[i];
+            uint16_t c = F32ToF16(static_cast<float>(std::cos(ang)));
+            uint16_t s = F32ToF16(static_cast<float>(std::sin(ang)));
+            cr[i] = c;
+            cr[32 + i] = c;
+            sr[i] = s;
+            sr[32 + i] = s;
         }
     }
 }
@@ -604,10 +661,26 @@ struct VerifyBreakdown {
     int cm_calls = 0;
 };
 
+static inline void CpuCivac(const void* ptr, size_t bytes) {
+#if defined(__aarch64__)
+    if (!ptr || bytes == 0) return;
+    uintptr_t p = reinterpret_cast<uintptr_t>(ptr) & ~static_cast<uintptr_t>(63u);
+    uintptr_t end = reinterpret_cast<uintptr_t>(ptr) + bytes;
+    for (; p < end; p += 64u) {
+        asm volatile("dc civac, %0" :: "r"(p) : "memory");
+    }
+    asm volatile("dsb sy" ::: "memory");
+#else
+    (void)ptr; (void)bytes;
+#endif
+}
+
 struct StagedT16Verify {
     int mode = 0; // 0=10x4L, 1=SINGLE_40L_OMC, 2=TWO_20L_OMC, 3=THREE_OMC_INLINE_GDN (12L+16L+12L)
     int win = 16; // 16 or 8
     bool mask_is_fp16 = false;
+    bool dynamic_rope = false;  // 64K/128K mode: rope_cos+rope_sin [M,64] inputs, on-the-fly causal mask in UB
+    int max_kv_pages = 64;      // 64=2K, 2048=64K, 4096=128K
     bool use_cm30 = false;
     LmModel full40;
     LmModel half0, half1;
@@ -622,6 +695,8 @@ struct StagedT16Verify {
     int inline_state_ip_mode = -1; // -1=probe, 1=INPLACE(state_out==state_in), 0=SWAP
     bool sync_cpu_commit = false;
     bool static_fd_copy = false;
+    bool fast_cache = false;       // SetCacheStatus(1) + targeted ARM64 dc civac on CPU-touched slices ONLY!
+    int kv_clean_pages = 0;        // High-water mark of KV pages zeroed/flushed cleanly in DRAM (prevents stale ION garbage on new pages!)
     // Persistent 4-thread worker pool for async Conv+KV+StaticFD commit (zero per-round pthread_create!)
     std::thread bg_th[4];
     double bg_cpu_ms[4] = {0, 0, 0, 0};
@@ -643,12 +718,16 @@ struct StagedT16Verify {
     LmModel* PartModel(int b) { return (b < 3) ? &part0 : (b < 7 ? &part1 : &part2); }
     const LmModel* PartModel(int b) const { return (b < 3) ? &part0 : (b < 7 ? &part1 : &part2); }
     int PartLocalBlk(int b) const { return (b < 3) ? b : (b < 7 ? (b - 3) : (b - 7)); }
-    size_t PartInBase(int b) const { return (b < 7) ? 6u : 7u; }
+    size_t PartInBase(int b) const {
+        if (dynamic_rope) return (b < 7) ? 7u : 8u;
+        return (b < 7) ? 6u : 7u;
+    }
+    size_t PartInBlockStride() const { return 17u; }
     size_t PartOutBase(int b) const { return (b < 7) ? 3u : 4u; }
 
     Tensor& StateTensor(int b, int s) {
         if (mode == 3) {
-            size_t base = PartInBase(b) + static_cast<size_t>(PartLocalBlk(b)) * 17u;
+            size_t base = PartInBase(b) + static_cast<size_t>(PartLocalBlk(b)) * PartInBlockStride();
             if (s < 6) {
                 return PartModel(b)->inputs[base + static_cast<size_t>(s / 2) * 5u + static_cast<size_t>(s & 1)];
             }
@@ -660,6 +739,71 @@ struct StagedT16Verify {
         }
         return (mode == 1) ? full40.inputs[5u + static_cast<size_t>(b) * 8u + static_cast<size_t>(s)]
                            : blk[b].inputs[5u + static_cast<size_t>(s)];
+    }
+
+    void SetAllCacheStatus(uint8_t cs) {
+        auto setModel = [cs](LmModel& m) {
+            for (auto& t : m.inputs)  if (t) t->SetCacheStatus(cs);
+            for (auto& t : m.outputs) if (t) t->SetCacheStatus(cs);
+        };
+        setModel(part0);
+        setModel(part1);
+        setModel(part2);
+    }
+
+    // Flush ONLY CPU-restored states cleanly to DRAM and arm SetCacheStatus(1) on all part0/1/2 I/O tensors.
+    // Eliminates 100% of kernel DMA_BUF_IOCTL_SYNC on 1.25 GiB 64K KV + 30 MiB GDN states!
+    void SyncStatesAndArmFastCache(int kv_used_pages = -1) {
+        if (mode != 3) return;
+        WaitBgCommit(nullptr);
+        const int clean_pgs = (kv_used_pages >= 0) ? std::min(kv_used_pages, max_kv_pages) : max_kv_pages;
+        kv_clean_pages = clean_pgs;
+        if (!fast_cache) {
+            SetAllCacheStatus(0);
+            return;
+        }
+        constexpr size_t kPageBytes = 32u * 32u * 16u * 2u;
+        for (int b = 0; b < 10; b++) {
+            for (int s = 0; s < 6; s++) {
+                Tensor& t = StateTensor(b, s);
+                CpuCivac(t->GetData(), t->GetSize());
+            }
+            // Also zero & flush prev_{k,decay,ranks} once so no stale ION lines remain in DRAM.
+            LmModel* pm = PartModel(b);
+            size_t blk_base = PartInBase(b) + static_cast<size_t>(PartLocalBlk(b)) * PartInBlockStride();
+            for (int l = 0; l < 3; l++) {
+                for (size_t k = 2u; k <= 4u; k++) {
+                    Tensor& pt = pm->inputs[blk_base + static_cast<size_t>(l) * 5u + k];
+                    TensorZero(pt);
+                    CpuCivac(pt->GetData(), pt->GetSize());
+                }
+            }
+            for (int kv = 0; kv < 2; kv++) {
+                Tensor& kt = StateTensor(b, 6 + kv);
+                size_t nb = static_cast<size_t>(clean_pgs) * kPageBytes;
+                CpuCivac(kt->GetData(), nb);
+            }
+        }
+        SetAllCacheStatus(1);
+    }
+
+    // Lazily zero & flush any newly entered KV pages before NPU reads them (0.04 ms once per 32 tokens!).
+    // Guarantees uninitialized ION DRAM in slots >= span can never corrupt cube mad(P, V) with NaN/Inf.
+    void EnsureKvPagesClean(int need_pages) {
+        if (mode != 3 || !fast_cache) return;
+        int target = std::min(need_pages, max_kv_pages);
+        if (target <= kv_clean_pages) return;
+        constexpr size_t kPageBytes = 32u * 32u * 16u * 2u;
+        size_t off_b = static_cast<size_t>(kv_clean_pages) * kPageBytes;
+        size_t len_b = static_cast<size_t>(target - kv_clean_pages) * kPageBytes;
+        for (int b = 0; b < 10; b++) {
+            for (int kv = 0; kv < 2; kv++) {
+                uint8_t* ptr = static_cast<uint8_t*>(StateTensor(b, 6 + kv)->GetData()) + off_b;
+                std::memset(ptr, 0, len_b);
+                CpuCivac(ptr, len_b);
+            }
+        }
+        kv_clean_pages = target;
     }
 
     const Tensor& LegacyBundle(int b, size_t k) const {
@@ -742,13 +886,30 @@ struct StagedT16Verify {
             total += part0.Load(root + "/" + dir_prefix + "-t16_part0", "t16_part0");
             total += part1.Load(root + "/" + dir_prefix + "-t16_part1", "t16_part1");
             total += part2.Load(root + "/" + dir_prefix + "-t16_part2", "t16_part2");
-            Require(part0.inputs.size() == 57u && part0.outputs.size() == 54u,
+            dynamic_rope = (part0.inputs.size() == 58u);
+            const size_t exp_p0_in = dynamic_rope ? 58u : 57u;
+            const size_t exp_p1_in = dynamic_rope ? 75u : 74u;
+            const size_t exp_p2_in = dynamic_rope ? 59u : 58u;
+            Require(part0.inputs.size() == exp_p0_in && part0.outputs.size() == 54u,
                     "part0 I/O mismatch: in=" + std::to_string(part0.inputs.size()) + " out=" + std::to_string(part0.outputs.size()));
-            Require(part1.inputs.size() == 74u && part1.outputs.size() == 71u,
+            Require(part1.inputs.size() == exp_p1_in && part1.outputs.size() == 71u,
                     "part1 I/O mismatch: in=" + std::to_string(part1.inputs.size()) + " out=" + std::to_string(part1.outputs.size()));
-            Require(part2.inputs.size() == 58u && part2.outputs.size() == 55u,
+            Require(part2.inputs.size() == exp_p2_in && part2.outputs.size() == 55u,
                     "part2 I/O mismatch: in=" + std::to_string(part2.inputs.size()) + " out=" + std::to_string(part2.outputs.size()));
-            mask_is_fp16 = (part0.inputs[3]->GetSize() == 16u * kContext * 2u);
+            const auto& kt_desc = part0.in_descs[PartInBase(0) + 15u];
+            max_kv_pages = (!kt_desc.dims.empty() && kt_desc.dims[0] > 0) ? static_cast<int>(kt_desc.dims[0]) : 64;
+            const char* fc_env = std::getenv("DFLASH_FAST_CACHE");
+            // Default ON for mode==3 (SetCacheStatus(1) + targeted ARM64 dc civac: 0ms sync on 1.25GiB 64K KV + 30MiB GDN!).
+            fast_cache = fc_env ? (std::atoi(fc_env) != 0) : true;
+            if (fast_cache) {
+                auto cleanOuts = [](LmModel& m) {
+                    for (auto& t : m.outputs) if (t) CpuCivac(t->GetData(), t->GetSize());
+                };
+                cleanOuts(part0);
+                cleanOuts(part1);
+                cleanOuts(part2);
+            }
+            mask_is_fp16 = dynamic_rope ? false : (part0.inputs[3]->GetSize() == 16u * kContext * 2u);
             inline_prev_count = 0;
             inline_state_ip_mode = -1;
             const char* sc_env = std::getenv("DFLASH_SYNC_COMMIT");
@@ -758,8 +919,10 @@ struct StagedT16Verify {
             commit_parity = 0;
             BuildV7Views();
             StartBgPool();
-            std::printf("INFO verify_mode=THREE_OMC_INLINE_GDN (win=16 12L+16L+12L zero-commit-omc commit=%s static_fd=%d mask=%s)\n",
-                        sync_cpu_commit ? "sync-4T" : "async-4T-pool", static_fd_copy ? 1 : 0, mask_is_fp16 ? "FP16" : "FP32");
+            std::printf("INFO verify_mode=THREE_OMC_INLINE_GDN (win=16 12L+16L+12L max_ctx=%d pages=%d rope=%s fast_cache=%d zero-commit-omc commit=%s static_fd=%d mask=%s)\n",
+                        max_kv_pages * 32, max_kv_pages, dynamic_rope ? "dynamic-fp64" : "table-2k",
+                        fast_cache ? 1 : 0, sync_cpu_commit ? "sync-4T" : "async-4T-pool", static_fd_copy ? 1 : 0,
+                        dynamic_rope ? "on-the-fly-UB" : (mask_is_fp16 ? "FP16" : "FP32"));
             return total;
         }
 
@@ -857,6 +1020,11 @@ struct StagedT16Verify {
                 Tensor& conv_t = StateTensor(b, 2 * l);
                 uint16_t* c = static_cast<uint16_t*>(conv_t->GetData());
                 const uint16_t* proj = static_cast<const uint16_t*>(GdnProjTensor(b, l)->GetData());
+                if (fast_cache) {
+                    int r0_idx = (count >= 4) ? (count - 4) : 0;
+                    CpuCivac(proj + static_cast<size_t>(r0_idx) * 8192u,
+                             static_cast<size_t>(count - r0_idx) * 8192u * 2u);
+                }
                 if (count >= 4) {
                     const uint16_t* r0 = proj + static_cast<size_t>(count - 4) * 8192u;
                     const uint16_t* r1 = proj + static_cast<size_t>(count - 3) * 8192u;
@@ -874,40 +1042,69 @@ struct StagedT16Verify {
                         for (int j = 0; j < count; j++) dst[keep + j] = proj[static_cast<size_t>(j) * 8192u + ch];
                     }
                 }
+                if (fast_cache) {
+                    CpuCivac(c, conv_t->GetSize());
+                }
                 if (mode == 3 && static_fd_copy) {
                     // Copy ONLY `count` rows of cur_{key,decay,ranks} -> static prev_{key,decay,ranks}
                     // so ZERO NN_Tensor* DMA FDs ever change between rounds (eliminates hiaiserver SMMU remap)!
                     LmModel* pm = PartModel(b);
-                    size_t ib = PartInBase(b) + static_cast<size_t>(PartLocalBlk(b)) * 17u + static_cast<size_t>(l) * 5u;
+                    size_t ib = PartInBase(b) + static_cast<size_t>(PartLocalBlk(b)) * PartInBlockStride() + static_cast<size_t>(l) * 5u;
                     size_t ob = PartOutBase(b) + static_cast<size_t>(PartLocalBlk(b)) * 17u + static_cast<size_t>(l) * 5u;
                     const size_t cnt = static_cast<size_t>(count);
-                    std::memcpy(pm->inputs[ib + 2u]->GetData(), pm->outputs[ob + 2u]->GetData(), cnt * 2048u * 2u);
-                    std::memcpy(pm->inputs[ib + 3u]->GetData(), pm->outputs[ob + 3u]->GetData(), cnt * 32u * 4u);
+                    const size_t k_bytes = cnt * 2048u * 2u;
+                    const size_t d_bytes = cnt * 32u * 4u;
+                    if (fast_cache) {
+                        CpuCivac(pm->outputs[ob + 2u]->GetData(), k_bytes);
+                        CpuCivac(pm->outputs[ob + 3u]->GetData(), d_bytes);
+                    }
+                    std::memcpy(pm->inputs[ib + 2u]->GetData(), pm->outputs[ob + 2u]->GetData(), k_bytes);
+                    std::memcpy(pm->inputs[ib + 3u]->GetData(), pm->outputs[ob + 3u]->GetData(), d_bytes);
+                    if (fast_cache) {
+                        CpuCivac(pm->inputs[ib + 2u]->GetData(), k_bytes);
+                        CpuCivac(pm->inputs[ib + 3u]->GetData(), d_bytes);
+                    }
                     uint8_t* dst_r = static_cast<uint8_t*>(pm->inputs[ib + 4u]->GetData());
                     const uint8_t* src_r = static_cast<const uint8_t*>(pm->outputs[ob + 4u]->GetData());
                     const size_t head_stride = 16u * 128u * 4u;
                     const size_t copy_bytes = cnt * 128u * 4u;
                     for (size_t vh = 0; vh < 32u; vh++) {
+                        if (fast_cache) CpuCivac(src_r + vh * head_stride, copy_bytes);
                         std::memcpy(dst_r + vh * head_stride, src_r + vh * head_stride, copy_bytes);
+                        if (fast_cache) CpuCivac(dst_r + vh * head_stride, copy_bytes);
                     }
                 }
             }
-            Tensor& ak_t = StateTensor(b, 6);
-            Tensor& av_t = StateTensor(b, 7);
-            uint16_t* ak = static_cast<uint16_t*>(ak_t->GetData());
-            uint16_t* av = static_cast<uint16_t*>(av_t->GetData());
-            const uint16_t* nk = static_cast<const uint16_t*>(AttnKTensor(b)->GetData());
-            const uint16_t* nv = static_cast<const uint16_t*>(AttnVTensor(b)->GetData());
-            for (int r = 0; r < count; r++) {
-                int pos = start + r;
-                int page = pos >> 5;
-                int off  = pos & 31;
-                const uint16_t* sk = nk + static_cast<size_t>(r) * 512u;
-                const uint16_t* sv = nv + static_cast<size_t>(r) * 512u;
-                size_t pbase = static_cast<size_t>(page) * (32u * 32u * 16u) + static_cast<size_t>(off) * 16u;
-                for (int g = 0; g < 32; g++) {
-                    std::memcpy(ak + pbase + static_cast<size_t>(g) * (32u * 16u), sk + static_cast<size_t>(g) * 16u, 32u);
-                    std::memcpy(av + pbase + static_cast<size_t>(g) * (32u * 16u), sv + static_cast<size_t>(g) * 16u, 32u);
+            {
+                Tensor& ak_t = StateTensor(b, 6);
+                Tensor& av_t = StateTensor(b, 7);
+                uint16_t* ak = static_cast<uint16_t*>(ak_t->GetData());
+                uint16_t* av = static_cast<uint16_t*>(av_t->GetData());
+                const uint16_t* nk = static_cast<const uint16_t*>(AttnKTensor(b)->GetData());
+                const uint16_t* nv = static_cast<const uint16_t*>(AttnVTensor(b)->GetData());
+                if (fast_cache) {
+                    CpuCivac(nk, static_cast<size_t>(count) * 512u * 2u);
+                    CpuCivac(nv, static_cast<size_t>(count) * 512u * 2u);
+                }
+                for (int r = 0; r < count; r++) {
+                    int pos = start + r;
+                    int page = pos >> 5;
+                    int off  = pos & 31;
+                    const uint16_t* sk = nk + static_cast<size_t>(r) * 512u;
+                    const uint16_t* sv = nv + static_cast<size_t>(r) * 512u;
+                    size_t pbase = static_cast<size_t>(page) * (32u * 32u * 16u) + static_cast<size_t>(off) * 16u;
+                    for (int g = 0; g < 32; g++) {
+                        std::memcpy(ak + pbase + static_cast<size_t>(g) * (32u * 16u), sk + static_cast<size_t>(g) * 16u, 32u);
+                        std::memcpy(av + pbase + static_cast<size_t>(g) * (32u * 16u), sv + static_cast<size_t>(g) * 16u, 32u);
+                    }
+                }
+                if (fast_cache && count > 0) {
+                    int pg0 = start >> 5;
+                    int pg1 = (start + count - 1) >> 5;
+                    size_t off_b = static_cast<size_t>(pg0) * 32u * 32u * 16u * 2u;
+                    size_t len_b = static_cast<size_t>(pg1 - pg0 + 1) * 32u * 32u * 16u * 2u;
+                    CpuCivac(reinterpret_cast<const uint8_t*>(ak) + off_b, len_b);
+                    CpuCivac(reinterpret_cast<const uint8_t*>(av) + off_b, len_b);
                 }
             }
             int f = kT16BlockFeatIdx[b];
@@ -1027,38 +1224,60 @@ struct StagedT16Verify {
     }
 
     void BuildV7Views() {
-        v7_in_p1.resize(74);
+        const size_t b0 = PartInBase(0);
+        const size_t b1 = PartInBase(3);
+        const size_t b2 = PartInBase(7);
+        const size_t in_stride = PartInBlockStride();
+        v7_in_p1.resize(part1.inputs.size());
         v7_in_p1[0] = part0.outputs[0]; // hidden
-        v7_in_p1[1] = part0.inputs[1];  // pos
-        v7_in_p1[2] = part0.inputs[2];  // eff
-        v7_in_p1[3] = part0.inputs[3];  // mask
-        v7_in_p1[4] = part0.inputs[4];  // qlen
-        v7_in_p1[5] = part0.inputs[5];  // prev_count
-        for (size_t s = 6; s < 74; s++) v7_in_p1[s] = part1.inputs[s];
+        if (dynamic_rope) {
+            v7_in_p1[1] = part0.inputs[1]; // pos
+            v7_in_p1[2] = part0.inputs[2]; // eff
+            v7_in_p1[3] = part0.inputs[3]; // rope_cos
+            v7_in_p1[4] = part0.inputs[4]; // rope_sin
+            v7_in_p1[5] = part0.inputs[5]; // qlen
+            v7_in_p1[6] = part0.inputs[6]; // prev_count
+        } else {
+            v7_in_p1[1] = part0.inputs[1]; // pos
+            v7_in_p1[2] = part0.inputs[2]; // eff
+            v7_in_p1[3] = part0.inputs[3]; // mask
+            v7_in_p1[4] = part0.inputs[4]; // qlen
+            v7_in_p1[5] = part0.inputs[5]; // prev_count
+        }
+        for (size_t s = b1; s < part1.inputs.size(); s++) v7_in_p1[s] = part1.inputs[s];
 
-        v7_in_p2.resize(58);
+        v7_in_p2.resize(part2.inputs.size());
         v7_in_p2[0] = part1.outputs[0]; // hidden
         v7_in_p2[1] = part0.inputs[0];  // ids
-        v7_in_p2[2] = part0.inputs[1];  // pos
-        v7_in_p2[3] = part0.inputs[2];  // eff
-        v7_in_p2[4] = part0.inputs[3];  // mask
-        v7_in_p2[5] = part0.inputs[4];  // qlen
-        v7_in_p2[6] = part0.inputs[5];  // prev_count
-        for (size_t s = 7; s < 58; s++) v7_in_p2[s] = part2.inputs[s];
+        if (dynamic_rope) {
+            v7_in_p2[2] = part0.inputs[1]; // pos
+            v7_in_p2[3] = part0.inputs[2]; // eff
+            v7_in_p2[4] = part0.inputs[3]; // rope_cos
+            v7_in_p2[5] = part0.inputs[4]; // rope_sin
+            v7_in_p2[6] = part0.inputs[5]; // qlen
+            v7_in_p2[7] = part0.inputs[6]; // prev_count
+        } else {
+            v7_in_p2[2] = part0.inputs[1]; // pos
+            v7_in_p2[3] = part0.inputs[2]; // eff
+            v7_in_p2[4] = part0.inputs[3]; // mask
+            v7_in_p2[5] = part0.inputs[4]; // qlen
+            v7_in_p2[6] = part0.inputs[5]; // prev_count
+        }
+        for (size_t s = b2; s < part2.inputs.size(); s++) v7_in_p2[s] = part2.inputs[s];
 
-        auto buildOutIp = [](const LmModel& part, int n_blocks, size_t in_base, size_t out_base, std::vector<Tensor>& dst) {
+        auto buildOutIp = [in_stride](const LmModel& part, int n_blocks, size_t in_base, size_t out_base, std::vector<Tensor>& dst) {
             dst = part.outputs;
             for (int bl = 0; bl < n_blocks; bl++) {
                 for (int l = 0; l < 3; l++) {
-                    size_t off_in  = in_base  + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + 1u;
-                    size_t off_out = out_base + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + 1u;
+                    size_t off_in  = in_base  + static_cast<size_t>(bl) * in_stride + static_cast<size_t>(l) * 5u + 1u;
+                    size_t off_out = out_base + static_cast<size_t>(bl) * 17u       + static_cast<size_t>(l) * 5u + 1u;
                     dst[off_out] = part.inputs[off_in];
                 }
             }
         };
-        buildOutIp(part0, 3, 6u, 3u, v7_out_ip[0]);
-        buildOutIp(part1, 4, 6u, 3u, v7_out_ip[1]);
-        buildOutIp(part2, 3, 7u, 4u, v7_out_ip[2]);
+        buildOutIp(part0, 3, b0, 3u, v7_out_ip[0]);
+        buildOutIp(part1, 4, b1, 3u, v7_out_ip[1]);
+        buildOutIp(part2, 3, b2, 4u, v7_out_ip[2]);
     }
 
     void StartBgPool() {
@@ -1139,6 +1358,7 @@ struct StagedT16Verify {
         };
         for (int f = 0; f < 8; f++) {
             const uint16_t* src = static_cast<const uint16_t*>((*fts[f])->GetData());
+            if (fast_cache) CpuCivac(src, static_cast<size_t>(count) * kHidden * 2u);
             for (int r = 0; r < count; r++) {
                 std::memcpy(out_feats_interleaved + static_cast<size_t>(feat_row_offset + r) * 16384u + static_cast<size_t>(f) * kHidden,
                             src + static_cast<size_t>(r) * kHidden, kHidden * 2u);
@@ -1159,6 +1379,7 @@ struct StagedT16Verify {
     }
 
     void RunPartV7(int part_idx, LmModel& part, const std::vector<Tensor>& in_t, int n_blocks, size_t in_base, size_t out_base) {
+        const size_t in_stride = PartInBlockStride();
         if (inline_state_ip_mode != 0) {
             hiai::Status st = part.mgr->Run(in_t, v7_out_ip[part_idx]);
             if (st == hiai::SUCCESS) {
@@ -1174,8 +1395,8 @@ struct StagedT16Verify {
         Require(part.mgr->Run(in_t, part.outputs) == hiai::SUCCESS, "partV7 Run failed");
         for (int bl = 0; bl < n_blocks; bl++) {
             for (int l = 0; l < 3; l++) {
-                size_t off_in  = in_base  + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + 1u;
-                size_t off_out = out_base + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + 1u;
+                size_t off_in  = in_base  + static_cast<size_t>(bl) * in_stride + static_cast<size_t>(l) * 5u + 1u;
+                size_t off_out = out_base + static_cast<size_t>(bl) * 17u       + static_cast<size_t>(l) * 5u + 1u;
                 std::swap(part.inputs[off_in], part.outputs[off_out]);
             }
         }
@@ -1183,23 +1404,27 @@ struct StagedT16Verify {
     }
 
     void SwapPrevCurGdnV7() {
-        auto swapPart = [](LmModel& part, std::vector<Tensor>& out_ip, int n_blocks, size_t in_base, size_t out_base) {
+        const size_t in_stride = PartInBlockStride();
+        auto swapPart = [in_stride](LmModel& part, std::vector<Tensor>& out_ip, int n_blocks, size_t in_base, size_t out_base) {
             for (int bl = 0; bl < n_blocks; bl++) {
                 for (int l = 0; l < 3; l++) {
                     for (size_t k = 2u; k <= 4u; k++) { // key, decay, ranks
-                        size_t off_in  = in_base  + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + k;
-                        size_t off_out = out_base + static_cast<size_t>(bl) * 17u + static_cast<size_t>(l) * 5u + k;
+                        size_t off_in  = in_base  + static_cast<size_t>(bl) * in_stride + static_cast<size_t>(l) * 5u + k;
+                        size_t off_out = out_base + static_cast<size_t>(bl) * 17u       + static_cast<size_t>(l) * 5u + k;
                         std::swap(part.inputs[off_in], part.outputs[off_out]);
                         out_ip[off_out] = part.outputs[off_out];
                     }
                 }
             }
         };
-        swapPart(part0, v7_out_ip[0], 3, 6u, 3u);
-        swapPart(part1, v7_out_ip[1], 4, 6u, 3u);
-        swapPart(part2, v7_out_ip[2], 3, 7u, 4u);
-        for (size_t s = 6; s < 74; s++) v7_in_p1[s] = part1.inputs[s];
-        for (size_t s = 7; s < 58; s++) v7_in_p2[s] = part2.inputs[s];
+        const size_t b0 = PartInBase(0);
+        const size_t b1 = PartInBase(3);
+        const size_t b2 = PartInBase(7);
+        swapPart(part0, v7_out_ip[0], 3, b0, 3u);
+        swapPart(part1, v7_out_ip[1], 4, b1, 3u);
+        swapPart(part2, v7_out_ip[2], 3, b2, 4u);
+        for (size_t s = b1; s < part1.inputs.size(); s++) v7_in_p1[s] = part1.inputs[s];
+        for (size_t s = b2; s < part2.inputs.size(); s++) v7_in_p2[s] = part2.inputs[s];
     }
 
     void RunVerifyStep(
@@ -1217,27 +1442,45 @@ struct StagedT16Verify {
         if (mode == 3) {
             // Join background 4T Conv+KV commit launched during previous round's 6L Draft (~0.00 ms wait!)
             WaitBgCommit(&bd);
+            EnsureKvPagesClean(static_cast<int>((qlen + 31) >> 5));
 
             auto tc0 = Clock::now();
             size_t id_bytes = 16u * 4u;
-            size_t mask_bytes = 16u * kContext * (mask_is_fp16 ? 2u : 4u);
             int32_t pcnt = inline_prev_count;
             TensorWrite(part0.inputs[0], ids, id_bytes);
             TensorWrite(part0.inputs[1], pos, id_bytes);
             TensorWrite(part0.inputs[2], &eff, 2u);
-            if (mask_buf != part0.inputs[3]->GetData()) {
-                TensorWrite(part0.inputs[3], mask_buf, mask_bytes);
+            if (dynamic_rope) {
+                FillVerifyRope64(pos, 16,
+                                 static_cast<uint16_t*>(part0.inputs[3]->GetData()),
+                                 static_cast<uint16_t*>(part0.inputs[4]->GetData()));
+                TensorWrite(part0.inputs[5], &qlen, 8u);
+                TensorWrite(part0.inputs[6], &pcnt, 4u);
+                if (fast_cache) {
+                    for (size_t k = 0; k < 7u; k++) CpuCivac(part0.inputs[k]->GetData(), part0.inputs[k]->GetSize());
+                }
+            } else {
+                size_t mask_bytes = 16u * kContext * (mask_is_fp16 ? 2u : 4u);
+                if (mask_buf != part0.inputs[3]->GetData()) {
+                    TensorWrite(part0.inputs[3], mask_buf, mask_bytes);
+                }
+                TensorWrite(part0.inputs[4], &qlen, 8u);
+                TensorWrite(part0.inputs[5], &pcnt, 4u);
+                if (fast_cache) {
+                    for (size_t k = 0; k < 6u; k++) CpuCivac(part0.inputs[k]->GetData(), part0.inputs[k]->GetSize());
+                }
             }
-            TensorWrite(part0.inputs[4], &qlen, 8u);
-            TensorWrite(part0.inputs[5], &pcnt, 4u);
             bd.copy_ms += Ms(tc0, Clock::now());
 
+            const size_t b0 = PartInBase(0);
+            const size_t b1 = PartInBase(3);
+            const size_t b2 = PartInBase(7);
             auto tb0 = Clock::now();
-            RunPartV7(0, part0, part0.inputs, 3, 6u, 3u);
+            RunPartV7(0, part0, part0.inputs, 3, b0, 3u);
             auto tb1 = Clock::now();
-            RunPartV7(1, part1, v7_in_p1, 4, 6u, 3u);
+            RunPartV7(1, part1, v7_in_p1, 4, b1, 3u);
             auto tb2 = Clock::now();
-            RunPartV7(2, part2, v7_in_p2, 3, 7u, 4u);
+            RunPartV7(2, part2, v7_in_p2, 3, b2, 4u);
             auto tb3 = Clock::now();
 
             double p0ms = Ms(tb0, tb1);
@@ -1248,6 +1491,10 @@ struct StagedT16Verify {
             bd.block_each_ms[1] += p1ms;
             bd.block_each_ms[2] += p2ms;
 
+            if (fast_cache) {
+                CpuCivac(part2.outputs[0]->GetData(), 64u);
+                CpuCivac(part2.outputs[1]->GetData(), 64u);
+            }
             TensorRead(part2.outputs[0], &out_consumed, 4u);
             TensorRead(part2.outputs[1], &out_following, 4u);
             Require(out_consumed >= 1 && out_consumed <= eff, "Invalid verify consumed count");
@@ -1393,7 +1640,9 @@ struct StagedT16Verify {
             for (int i = 1; i < win; i++) blk_ids[i] = (i < wlen) ? dtop[offset + i] : 0;
             for (int i = 0; i < win; i++) blk_pos[i] = cur_pos + offset + i;
             const void* mptr = nullptr;
-            if (mask_is_fp16) {
+            if (mode == 3 && dynamic_rope) {
+                mptr = nullptr; // Causal mask generated on-the-fly in UB; dynamic RoPE filled in RunVerifyStep
+            } else if (mask_is_fp16) {
                 uint16_t* mdst = (mode == 3) ? static_cast<uint16_t*>(part0.inputs[3]->GetData()) : mask_f16_buf;
                 BuildVerifyMaskFP16(mdst, win, cur_pos + offset, wlen);
                 mptr = mdst;
@@ -1762,15 +2011,17 @@ int RunEvalBatch(int argc, char** argv) {
                         for (int s = 0; s < 8; s++) {
                             const Tensor& dst = verify.StateTensor(b, s);
                             if (s >= 6) {
-                                TensorZero(dst);
                                 size_t nbytes = static_cast<size_t>(used_pages) * 32u * 32u * 16u * 2u;
-                                Require(static_cast<bool>(sf.read(static_cast<char*>(dst->GetData()), static_cast<std::streamsize>(nbytes))), "read snap kv");
+                                if (nbytes > 0) {
+                                    Require(static_cast<bool>(sf.read(static_cast<char*>(dst->GetData()), static_cast<std::streamsize>(nbytes))), "read snap kv");
+                                }
                             } else {
                                 Require(static_cast<bool>(sf.read(static_cast<char*>(dst->GetData()), static_cast<std::streamsize>(dst->GetSize()))), "read snap gdn");
                             }
                             dst->SetCacheStatus(0);
                         }
                     }
+                    verify.SyncStatesAndArmFastCache(static_cast<int>(used_pages));
                     pfeats.resize(static_cast<size_t>(plen) * 16384u);
                     Require(static_cast<bool>(sf.read(reinterpret_cast<char*>(pfeats.data()),
                                                       static_cast<std::streamsize>(pfeats.size() * sizeof(uint16_t)))), "read snap feats");
@@ -1940,6 +2191,300 @@ int RunEvalBatch(int argc, char** argv) {
     return 0;
 }
 
+// =========================================================================
+// 4L 64K Smoke Block Benchmark & ION Cache-Status Probe (Step 3)
+// =========================================================================
+int RunSmokeBlock64K(int argc, char** argv) {
+    if (argc < 4) {
+        std::fprintf(stderr, "Usage: %s smoke-block-64k <model_dir> <model_name> [dump_1k_bin]\n", argv[0]);
+        return 2;
+    }
+    const std::string dir = argv[2];
+    const std::string name = argv[3];
+    const std::string dump_path = (argc >= 5) ? argv[4] : "";
+
+    size_t mem0_kb = ReadMemAvailableKb();
+    LmModel blk;
+    double load_ms = blk.Load(dir, name);
+    size_t mem1_kb = ReadMemAvailableKb();
+    const bool dyn = (blk.inputs.size() == 24u);
+    Require(blk.inputs.size() == 24u || blk.inputs.size() == 23u,
+            "smoke-block-64k expected 24 (64K) or 23 (2K) inputs, got " + std::to_string(blk.inputs.size()));
+    const size_t in_base = dyn ? 7u : 6u;
+    const size_t out_base = 2u; // [0]=hidden, [1]=feat_L1, [2..]=bundles
+    const size_t kv_k_idx = in_base + 15u;
+    const size_t kv_v_idx = in_base + 16u;
+    const int max_pages = static_cast<int>(blk.in_descs[kv_k_idx].dims[0]);
+    const int max_ctx = max_pages * 32;
+    std::printf("SMOKE_BLOCK_LOAD name=%s pages=%d max_ctx=%d load_ms=%.2f mem_before_mb=%.1f mem_after_mb=%.1f delta_mb=%.1f\n",
+                name.c_str(), max_pages, max_ctx,
+                load_ms, mem0_kb / 1024.0, mem1_kb / 1024.0, (static_cast<double>(mem0_kb) - static_cast<double>(mem1_kb)) / 1024.0);
+
+    for (size_t i = 0; i < blk.inputs.size(); i++) {
+        if (i != kv_k_idx && i != kv_v_idx) TensorZero(blk.inputs[i]);
+    }
+    std::memset(blk.inputs[kv_k_idx]->GetData(), 0, blk.inputs[kv_k_idx]->GetSize());
+    std::memset(blk.inputs[kv_v_idx]->GetData(), 0, blk.inputs[kv_v_idx]->GetSize());
+    auto fill_kv_pages = [](const Tensor& t, int p0, int p1, uint32_t seed) {
+        uint16_t* p = static_cast<uint16_t*>(t->GetData());
+        constexpr size_t kPageElems = 32u * 32u * 16u;
+        for (int pg = p0; pg < p1; pg++) {
+            uint16_t* base = p + static_cast<size_t>(pg) * kPageElems;
+            for (size_t j = 0; j < kPageElems; j++) {
+                uint32_t h = (static_cast<uint32_t>(pg) * 1315423911u + static_cast<uint32_t>(j) * 2654435761u + seed);
+                float val = (static_cast<float>(static_cast<int>(h & 0xffu) - 128) / 256.0f);
+                base[j] = F32ToF16(val);
+            }
+        }
+    };
+    fill_kv_pages(blk.inputs[kv_k_idx], 0, std::min(64, max_pages), 17u);
+    fill_kv_pages(blk.inputs[kv_v_idx], 0, std::min(64, max_pages), 31u);
+    if (max_pages > 64) {
+        fill_kv_pages(blk.inputs[kv_k_idx], max_pages - 4, max_pages, 89u);
+        fill_kv_pages(blk.inputs[kv_v_idx], max_pages - 4, max_pages, 101u);
+    }
+
+    uint16_t* hid = static_cast<uint16_t*>(blk.inputs[0]->GetData());
+    for (size_t i = 0; i < 16u * kHidden; i++) {
+        float v = static_cast<float>((static_cast<int>((i * 37u + 11u) % 251u) - 125)) / 100.0f;
+        hid[i] = F32ToF16(v);
+    }
+
+    std::vector<Tensor> out_ip = blk.outputs;
+    for (int l = 0; l < 3; l++) {
+        out_ip[out_base + static_cast<size_t>(l) * 5u + 1u] = blk.inputs[in_base + static_cast<size_t>(l) * 5u + 1u];
+    }
+
+    for (auto& t : blk.inputs)  if (t) { CpuCivac(t->GetData(), t->GetSize()); t->SetCacheStatus(1); }
+    for (auto& t : blk.outputs) if (t) { CpuCivac(t->GetData(), t->GetSize()); t->SetCacheStatus(1); }
+
+    std::vector<int> ctx_list = { 1040 };
+    if (max_ctx >= 4096)  ctx_list.push_back(4096);
+    if (max_ctx >= 8192)  ctx_list.push_back(8192);
+    if (max_ctx >= 16384) ctx_list.push_back(16384);
+    if (max_ctx >= 32768) ctx_list.push_back(32768);
+    if (max_ctx >= 65536) ctx_list.push_back(65536);
+
+    std::vector<uint16_t> mask_f16;
+    if (!dyn) mask_f16.resize(16u * kContext);
+
+    for (int ctx : ctx_list) {
+        int32_t start = ctx - 16;
+        int32_t pos[16];
+        for (int r = 0; r < 16; r++) pos[r] = start + r;
+        int16_t eff = 16; int64_t qlen = ctx; int32_t pcnt = 0;
+        TensorWrite(blk.inputs[1], pos, sizeof(pos));
+        TensorWrite(blk.inputs[2], &eff, 2u);
+        if (dyn) {
+            FillVerifyRope64(pos, 16, static_cast<uint16_t*>(blk.inputs[3]->GetData()), static_cast<uint16_t*>(blk.inputs[4]->GetData()));
+            TensorWrite(blk.inputs[5], &qlen, 8u);
+            TensorWrite(blk.inputs[6], &pcnt, 4u);
+        } else {
+            BuildVerifyMaskFP16(mask_f16.data(), 16, start, 16);
+            TensorWrite(blk.inputs[3], mask_f16.data(), mask_f16.size() * 2u);
+            TensorWrite(blk.inputs[4], &qlen, 8u);
+            TensorWrite(blk.inputs[5], &pcnt, 4u);
+        }
+        for (size_t k = 0; k < in_base; k++) CpuCivac(blk.inputs[k]->GetData(), blk.inputs[k]->GetSize());
+        for (int w = 0; w < 2; w++) Require(blk.mgr->Run(blk.inputs, out_ip) == hiai::SUCCESS, "smoke warmup failed");
+        CpuCivac(out_ip[0]->GetData(), out_ip[0]->GetSize());
+        if (ctx == 1040 && !dump_path.empty()) {
+            std::ofstream df(dump_path, std::ios::binary);
+            Require(static_cast<bool>(df.write(static_cast<const char*>(out_ip[0]->GetData()),
+                                               static_cast<std::streamsize>(out_ip[0]->GetSize()))), "write dump_1k_bin");
+        }
+        constexpr int kIters = 8;
+        double sum_ms = 0.0, min_ms = 1e9, max_ms = 0.0;
+        for (int it = 0; it < kIters; it++) {
+            auto t0 = Clock::now();
+            Require(blk.mgr->Run(blk.inputs, out_ip) == hiai::SUCCESS, "smoke Run failed at ctx=" + std::to_string(ctx));
+            double ms = Ms(t0, Clock::now());
+            sum_ms += ms; min_ms = std::min(min_ms, ms); max_ms = std::max(max_ms, ms);
+        }
+        CpuCivac(out_ip[0]->GetData(), out_ip[0]->GetSize());
+        const uint16_t* out0 = static_cast<const uint16_t*>(out_ip[0]->GetData());
+        int n_nan = 0, n_inf = 0; double sum_abs = 0.0; float max_abs = 0.0f;
+        for (size_t i = 0; i < 16u * kHidden; i++) {
+            float v = F16ToF32(out0[i]);
+            if (std::isnan(v)) n_nan++;
+            else if (std::isinf(v)) n_inf++;
+            else { float av = std::fabs(v); sum_abs += av; if (av > max_abs) max_abs = av; }
+        }
+        std::printf("SMOKE_CTX ctx=%5d avg_ms=%.3f min_ms=%.3f max_ms=%.3f nan=%d inf=%d mean_abs=%.4f max_abs=%.4f\n",
+                    ctx, sum_ms / kIters, min_ms, max_ms, n_nan, n_inf,
+                    sum_abs / static_cast<double>(16u * kHidden), max_abs);
+        Require(n_nan == 0 && n_inf == 0 && max_abs > 1e-4f, "invalid output at ctx=" + std::to_string(ctx));
+    }
+
+    blk.Unload();
+    std::printf("SMOKE_BLOCK_64K_PASS\n");
+    return 0;
+}
+
+// =========================================================================
+// Full 40L 64K Verify Multi-Context Benchmark + Bit-Exact FastCache Proof (Step 5)
+// =========================================================================
+int RunVerify64KBench(int argc, char** argv) {
+    if (argc < 4) {
+        std::fprintf(stderr, "Usage: %s verify-64k-bench <board_root> <verify_prefix=vopt7_64k>\n", argv[0]);
+        return 2;
+    }
+    const std::string board_root = argv[2];
+    const std::string verify_prefix = argv[3];
+
+    size_t mem0_kb = ReadMemAvailableKb();
+    StagedT16Verify verify;
+    double load_ms = verify.Load(board_root, verify_prefix);
+    size_t mem1_kb = ReadMemAvailableKb();
+    const int max_ctx = verify.max_kv_pages * 32;
+    std::printf("VERIFY_64K_LOAD prefix=%s load_ms=%.2f max_ctx=%d pages=%d mem_before_mb=%.1f mem_after_mb=%.1f delta_mb=%.1f\n",
+                verify_prefix.c_str(), load_ms, max_ctx, verify.max_kv_pages,
+                mem0_kb / 1024.0, mem1_kb / 1024.0, (static_cast<double>(mem0_kb) - static_cast<double>(mem1_kb)) / 1024.0);
+
+    auto init_states = [&]() {
+        verify.ResetInlineState();
+        constexpr size_t kPageElems = 32u * 32u * 16u;
+        for (int b = 0; b < 10; b++) {
+            for (int s = 0; s < 6; s++) TensorZero(verify.StateTensor(b, s));
+            for (int kv = 0; kv < 2; kv++) {
+                Tensor& kt = verify.StateTensor(b, 6 + kv);
+                std::memset(kt->GetData(), 0, kt->GetSize());
+                uint16_t* pt = static_cast<uint16_t*>(kt->GetData());
+                std::vector<int> seed_pgs = { 0, 1, 2, 3 };
+                if (verify.max_kv_pages > 8) {
+                    for (int pg = verify.max_kv_pages - 4; pg < verify.max_kv_pages; pg++) seed_pgs.push_back(pg);
+                }
+                for (int pg : seed_pgs) {
+                    if (pg < 0 || pg >= verify.max_kv_pages) continue;
+                    uint16_t* base = pt + static_cast<size_t>(pg) * kPageElems;
+                    for (size_t j = 0; j < kPageElems; j++) {
+                        uint32_t h = static_cast<uint32_t>(b * 997 + kv * 31 + pg * 131 + j * 17);
+                        base[j] = F32ToF16(static_cast<float>(static_cast<int>(h & 0x7fu) - 64) / 256.0f);
+                    }
+                }
+            }
+        }
+        verify.SyncStatesAndArmFastCache(verify.max_kv_pages);
+    };
+
+    init_states();
+
+    std::vector<int> ctx_list = { 1024 };
+    if (max_ctx >= 4096)  ctx_list.push_back(4096);
+    if (max_ctx >= 8192)  ctx_list.push_back(8192);
+    if (max_ctx >= 16384) ctx_list.push_back(16384);
+    if (max_ctx >= 32768) ctx_list.push_back(32768);
+    if (max_ctx >= 65536) ctx_list.push_back(65536);
+
+    std::vector<uint16_t> feat_buf(16u * 16384u);
+    std::vector<uint16_t> mask_f16(16u * kContext);
+
+    for (int ctx : ctx_list) {
+        // Run 5 consecutive multi-step Verify+Commit rounds ending at ctx (exercises page boundaries incl. page 2047!)
+        verify.ResetInlineState();
+        int32_t base_start = std::max(0, ctx - 80);
+        VerifyBreakdown bd;
+        double sum_ms = 0.0;
+        int n_timed = 0;
+        int32_t last_cons = 0, last_foll = -1;
+        for (int step = 0; step < 5; step++) {
+            int32_t st = base_start + step * 16;
+            int32_t ids[16], pos[16];
+            for (int r = 0; r < 16; r++) {
+                ids[r] = 1000 + step * 16 + r;
+                pos[r] = st + r;
+            }
+            const void* mptr = nullptr;
+            if (!verify.dynamic_rope) {
+                BuildVerifyMaskFP16(mask_f16.data(), 16, st, 16);
+                mptr = mask_f16.data();
+            }
+            VerifyBreakdown step_bd;
+            auto t0 = Clock::now();
+            verify.RunVerifyStep(ids, pos, 16, mptr, static_cast<int64_t>(st + 16),
+                                 last_cons, last_foll, feat_buf.data(), 0, step_bd);
+            double ms = Ms(t0, Clock::now());
+            Require(last_cons >= 1 && last_cons <= 16, "invalid consumed at ctx=" + std::to_string(ctx));
+            Require(last_foll >= 0 && last_foll < kVocab, "invalid following token at ctx=" + std::to_string(ctx));
+            if (step >= 2) { // steps 2..4: steady-state DFlash verify
+                sum_ms += ms;
+                bd.blocks_ms += step_bd.blocks_ms;
+                bd.block_each_ms[0] += step_bd.block_each_ms[0];
+                bd.block_each_ms[1] += step_bd.block_each_ms[1];
+                bd.block_each_ms[2] += step_bd.block_each_ms[2];
+                bd.commit_ms += step_bd.commit_ms;
+                bd.copy_ms += step_bd.copy_ms;
+                n_timed++;
+            }
+        }
+        verify.WaitBgCommit(nullptr);
+        int n_bad = 0;
+        for (size_t i = 0; i < static_cast<size_t>(last_cons) * 16384u; i++) {
+            float v = F16ToF32(feat_buf[i]);
+            if (!std::isfinite(v)) n_bad++;
+        }
+        Require(n_bad == 0, "NaN/Inf in verify features at ctx=" + std::to_string(ctx));
+        std::printf("VERIFY_64K_CTX ctx=%5d end_pos=%5d steady_ms=%.2f (p0=%.2f p1=%.2f p2=%.2f copy=%.2f commit=%.2f) last_cons=%d last_foll=%d bad_f16=%d\n",
+                    ctx, base_start + 79, sum_ms / n_timed,
+                    bd.block_each_ms[0] / n_timed, bd.block_each_ms[1] / n_timed, bd.block_each_ms[2] / n_timed,
+                    bd.copy_ms / n_timed, bd.commit_ms / n_timed, last_cons, last_foll, n_bad);
+    }
+
+    // 40L 5-step bit-exactness proof: fast_cache=1 vs fast_cache=0 at 1K AND 64K (touching page 2047!)
+    if (verify.mode == 3 && verify.fast_cache) {
+        std::vector<int> parity_ctxs = { 1024 };
+        if (max_ctx >= 65536) parity_ctxs.push_back(65536);
+        for (int ctx : parity_ctxs) {
+            int32_t base_start = std::max(0, ctx - 80);
+            auto run_5 = [&](bool use_fc, std::vector<int32_t>& cons_v, std::vector<int32_t>& foll_v,
+                             std::vector<uint16_t>& last_feat, double& steady_ms) {
+                verify.fast_cache = use_fc;
+                init_states();
+                cons_v.clear(); foll_v.clear();
+                double sm = 0.0; int nt = 0;
+                for (int step = 0; step < 5; step++) {
+                    int32_t st = base_start + step * 16;
+                    int32_t ids[16], pos[16];
+                    for (int r = 0; r < 16; r++) { ids[r] = 2000 + step * 16 + r; pos[r] = st + r; }
+                    const void* mptr = nullptr;
+                    if (!verify.dynamic_rope) { BuildVerifyMaskFP16(mask_f16.data(), 16, st, 16); mptr = mask_f16.data(); }
+                    VerifyBreakdown step_bd;
+                    int32_t c = 0, f = -1;
+                    auto t0 = Clock::now();
+                    verify.RunVerifyStep(ids, pos, 16, mptr, static_cast<int64_t>(st + 16), c, f, feat_buf.data(), 0, step_bd);
+                    double ms = Ms(t0, Clock::now());
+                    if (step >= 2) { sm += ms; nt++; }
+                    cons_v.push_back(c); foll_v.push_back(f);
+                }
+                verify.WaitBgCommit(nullptr);
+                last_feat.assign(feat_buf.begin(), feat_buf.begin() + static_cast<size_t>(cons_v.back()) * 16384u);
+                steady_ms = sm / nt;
+            };
+            std::vector<int32_t> c0, f0, c1, f1;
+            std::vector<uint16_t> feat0, feat1;
+            double ms0 = 0, ms1 = 0;
+            run_5(false, c0, f0, feat0, ms0);
+            run_5(true,  c1, f1, feat1, ms1);
+            int tok_diff = 0, feat_diff = 0;
+            for (int step = 0; step < 5; step++) {
+                if (c0[step] != c1[step] || f0[step] != f1[step]) tok_diff++;
+            }
+            if (feat0.size() == feat1.size()) {
+                for (size_t i = 0; i < feat0.size(); i++) if (feat0[i] != feat1[i]) feat_diff++;
+            } else {
+                feat_diff = -1;
+            }
+            std::printf("VERIFY_64K_PARITY ctx=%5d cs0_ms=%.2f fc1_ms=%.2f (save=%.2fms) tok_diff=%d feat_bit_diff=%d/%zu\n",
+                        ctx, ms0, ms1, ms0 - ms1, tok_diff, feat_diff, feat0.size());
+            Require(tok_diff == 0 && feat_diff == 0, "fast_cache=1 differed from cs=0 at ctx=" + std::to_string(ctx));
+        }
+    }
+
+    verify.Unload();
+    std::printf("VERIFY_64K_BENCH_PASS\n");
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1947,6 +2492,12 @@ int main(int argc, char** argv) {
     PinToBigCores();
     if (argc >= 2 && std::strcmp(argv[1], "eval-batch") == 0) {
         return RunEvalBatch(argc, argv);
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "smoke-block-64k") == 0) {
+        return RunSmokeBlock64K(argc, argv);
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "verify-64k-bench") == 0) {
+        return RunVerify64KBench(argc, argv);
     }
     if (argc < 5) {
         std::fprintf(stderr, "Usage: %s <board_root> <input1024.bin> <out_dir> <max_gen=200> [verify_prefix=vopt5d]\n", argv[0]);
@@ -2079,6 +2630,7 @@ int main(int argc, char** argv) {
             dst->SetCacheStatus(0);
         }
     }
+    verify.SyncStatesAndArmFastCache(64);
     double state_restore_ms = Ms(wr_t0, Clock::now());
     saved_states.clear();
     double switch_ms = Ms(sw_t0, Clock::now());

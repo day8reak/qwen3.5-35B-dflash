@@ -9,16 +9,17 @@
 - **测试条件**：官方未修改 `cann-local-lm`（`libcann_lm_engine.so`，上游提交 `12de8120893c40593cda944bd5089e14a3a1cc6d`，**无需任何引擎补丁**），`perfMode=EXTREME_HIGH`、`bandMode=UNSET`、`power-shell setmode 600`、关闭 profiling，batch=1、1,024 有效输入 token 贪心生成 200 token。
 - **对比口径**：严格区分 **40L T64 Prefill**、**6L Draft**、**40L T16 Verify** 与**普通非 DFlash T1 Decode**；Prefill → Verify 换图耗时单列，不混入 Verify 吞吐。
 
-| 指标 | 旧 21-OMC 拆分版 | 6-OMC 单图版 (`vopt5d`) | `vopt6` `2×20L` (`T=16`) | **`vopt7` 零 Swap `3-OMC`（最新，推荐）** | 说明 |
-| --- | ---: | ---: | ---: | ---: | --- |
-| **OMC 总数量** | 21 | 6 | 7 | **7**（1×T64 + 1×LMHead1 + **3×Verify `12L+16L+12L`** + 1×W8A8 Draft V2 + 1×融合 DHead，**零 `commit_gdn` OMC**） | Verify 3 份权重 `5.32/6.46/5.09 GiB`，13 GB RAM 全程零 Swap 编译 |
-| **40L T64 Prefill 首字 (TTFT)** | 3.82 s | 3.43–3.51 s | 3.41 s | **3.30 s**（`3.27–3.33 s`） | 单图 40L + 内置大核绑核 |
-| **40L Verify 单轮耗时** | 179.14 ms | 168.62–168.97 ms | 125.22 ms | **107.23–108.64 ms**（最快 **104.80 ms**，后台提交 **0.10 ms**） | 内联 `X90Chunk16ReplayAndPredictRanks` + 常驻 4T 异步池 |
-| **6L Draft 单轮耗时（15 候选）** | 36.58 ms | 36.94–38.90 ms | 30.08 ms | **20.33–20.72 ms**（`core 15.4` + `head 5.1`） | W8A8 Draft + `DraftIncAttention V2` (`TILE=64` head-major KV) |
-| **纯 DFlash 发射吞吐（不含换图）** | 20.10 tok/s | 20.87–21.10 tok/s | 27.34 tok/s | **30.83–32.53 tok/s**（`sf0` 3 轮中位数 **31.59 tok/s**） | 破 30 tok/s，较基线 6-OMC 提速 **+50%** |
-| **含 Draft Prime 吞吐（不含换图）** | 17.39 tok/s | 17.23–17.54 tok/s | 23.46 tok/s | **27.21–28.43 tok/s** | `DRAFT_PRIME_MS` 压至 **783–886 ms** |
-| **Prefill → Verify 换图（单列）** | 8.38 s | 8.53–9.76 s | 8.70 s | **7.39–10.01 s** | 卸载 Prefill + ION 回收 + 加载 Verify + 恢复 80 状态 |
-| **170 题 `harmony-model-devset`** | — | 99.4 / 25.73 tok/s | 98.29 / 35.85 tok/s | **99.29 / 100.0**（8/9 场景满分，**41.45 tok/s**，编程 **71.59 tok/s**） | `170/170` EOS，0 空答/截断/报错 |
+| 指标 | 旧 21-OMC 拆分版 | 6-OMC 单图版 (`vopt5d`) | `vopt6` `2×20L` (`T=16`) | `vopt7` `3-OMC` (2K) | **`vopt7_64k` `3-OMC` (64K · 最新推荐)** | 说明 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **Verify 最大上下文** | 2K | 2K | 2K | 2K (`64` 页) | **64K (`65,536` / `2,048` 页)** | 动态 FP64 RoPE + 单遍 L1 superblock + UB 在线因果掩码（算子支持至 128K） |
+| **OMC 总数量** | 21 | 6 | 7 | 7 | **7**（1×T64 + 1×LMHead1 + **3×Verify 64K** + 1×Draft V2 + 1×DHead） | 3 份 Verify 零 Swap 编译（`5.32/6.46/5.08 GiB`，11.5 分钟） |
+| **40L T64 Prefill 首字 (TTFT)** | 3.82 s | 3.43–3.51 s | 3.41 s | 3.30 s | **3.27–3.30 s** | 单图 40L + 内置大核绑核 |
+| **40L Verify 单轮耗时 (1K)** | 179.14 ms | 168.62–168.97 ms | 125.22 ms | 107.23–108.64 ms（`fc=1`: **92.54 ms**） | **98.58–99.76 ms**（纯 40L 基准 **88.77 ms**；64K 满长 **419.52 ms**） | `DFLASH_FAST_CACHE=1` 消除 `1.25 GiB` KV + `30 MiB` GDN 刷写（省 `~52–56 ms`） |
+| **6L Draft 单轮耗时（15 候选）** | 36.58 ms | 36.94–38.90 ms | 30.08 ms | 20.33–20.72 ms | **21.14–21.75 ms** | W8A8 Draft V2 + `DraftIncAttention V2` (`TILE=64`) |
+| **纯 DFlash 发射吞吐（不含换图）** | 20.10 tok/s | 20.87–21.10 tok/s | 27.34 tok/s | 30.83–32.53 tok/s（`fc=1`: **34.84**） | **35.23–37.47 tok/s**（`fc=0` 对照 `24.20–24.98`） | 64K 容量下反超 2K 基线，较 6-OMC 提速 **+68–78%** |
+| **含 Draft Prime 吞吐（不含换图）** | 17.39 tok/s | 17.23–17.54 tok/s | 23.46 tok/s | 27.21–28.43 tok/s（`fc=1`: **30.20**） | **30.53–32.12 tok/s** | 含 Prime 首次稳定破 30 tok/s |
+| **Prefill → Verify 换图（单列）** | 8.38 s | 8.53–9.76 s | 8.70 s | 7.39–10.01 s | **7.63–9.61 s** | 卸载 Prefill + ION 回收 + 加载 64K Verify + 恢复状态 |
+| **170 题 / 64K 精度验证** | — | 99.4 / 25.73 tok/s | 98.29 / 35.85 tok/s | **99.29 / 100.0**（**41.45 tok/s**） | 40L 1K & 64K `fc=1` vs `cs=0` **0/16384 bit-diff**，全长 `bad_f16=0` | `1K..64K` (`pos=65,535`) 与 `1024→200` 全部实机验收 |
 
 ### 精度与全量能力验收（`harmony-model-devset` 170 道纯文本题）
 通过 `dflash_cann_lm_bench eval-batch` 在蓝区 CPro 实机跑完全部 170 道纯文本题（跳过 30 道多模态题）并经官方 `judge/core.py score` 评测：
@@ -65,10 +66,10 @@ sh runtime/run_dflash_1024_200.sh "$BUNDLE_DIR" "$INPUT1024_BIN" "$OUT_DIR" 200
 | 模块 | 源码路径 | 说明 |
 | --- | --- | --- |
 | **40L T64 Prefill（`<4s` 算子 + GE 补丁 + 审计器）** | `targets/cpro/prefill-t64-under4s/` | 含 `compiler/patches/ge-9.3-mobile-fileconstant.patch`（解决单 OMC >5 GiB 权重重定位限制）与 `compiler/audit_omc.py` |
-| **40L Verify 自定义算子 (`vopt7` / `vopt6` / `vopt5d`)** | `targets/cpro/ops/verify-vopt/` | `vopt7` 含 **`X90Chunk16ReplayAndPredictRanks`**（128 KB UB + 224 KB L1 内联 GDN 提交+预测，零独立 commit OMC）及 `vopt6` 全链路 27 个算子（原生支持 `M ∈ {8, 16}`）：`X90VerifyRoutedUpQuant`、`X90VerifyRoutedDownSum`、`X90VerifyFlatAttentionV3`、`X90VerifyLmHeadArgMax`、`X90VerifyMoeInputProj`、`X90VerifyConvSiluQkv`、`X90VerifyRmsNormQuant[Gate]`、`X90VerifyGdnGateQuant`、`X90VerifyGateMulQuant`、`X90VerifyQueryGateNormRope`、`X90VerifyHeadNormRope`、`X90Chunk16ReplayRanks`、`X90Chunk16PredictRanks` 等 |
+| **40L Verify 自定义算子 (`vopt7_64k` / `vopt7` / `vopt6` / `vopt5d`)** | `targets/cpro/ops/verify-vopt/` | 支持最高 128K（4,096 页）上下文与 `M ∈ {8, 16}`：`X90VerifyFlatAttentionV3`（单遍 16 页 L1 KV superblock + UB 在线因果掩码）、`X90VerifyQueryGateNormRope` / `X90VerifyHeadNormRope`（支持动态逐行 `[M,64]` RoPE 与 2K 查表双模式）、`X90Chunk16ReplayAndPredictRanks`（128 KB UB + 224 KB L1 内联 GDN 提交+预测，零独立 commit OMC），以及 `X90VerifyRoutedUpQuant`、`X90VerifyRoutedDownSum`、`X90VerifyLmHeadArgMax`、`X90VerifyMoeInputProj`、`X90VerifyConvSiluQkv`、`X90VerifyRmsNormQuant[Gate]`、`X90VerifyGdnGateQuant`、`X90VerifyGateMulQuant` 等 27 个算子 |
 | **6L Draft 自定义算子 (`draft6-fast-v5` W8A8 V2 / `v4`)** | `targets/cpro/ops/draft-fast/` | `X90DraftW8Linear`（per-2048-chunk INT8 L0B 分形 + 原生 `MMAD_S8` + `M=32` 合并 `kv_proj`）、`X90DraftCacheWrite V2`（head-major KV `CAP=2048`）、`X90DraftIncAttention V2`（`TILE=64` 连续 L1 双缓冲预取）、`CustomMatmul`、`X90DraftRmsNorm` |
-| **PyTorch 导出与一键编译脚本** | `targets/cpro/scripts/t16-fast/` | **`export_vopt6.py`**（含 `vopt7` 零 Swap 3-OMC `verify_part0/1/2`、`vopt6` `2×20L` `T=16`/`T=8`、`commit_gdn30[_t8]`、融合 `draft_w4_head`）、**`export_draft6_w8.py`**、**`export_cpu_embed.py`**（独立导出 CPU embedding 权重）、**`build_vopt6.sh`**（支持 `part0_16/part1_16/part2_16` 全环境变量零 Swap 构建与自动审计）、`export_prefill_t64_staged.py`、`pack_t64_zero_delta.py`、`assemble_t64_weight.c` |
-| **官方 `cann-local-lm` 板端推理客户端** | `targets/cpro/scripts/t16-fast/cann_lm_dflash/` | `dflash_cann_lm_bench.cpp`（支持 `vopt7` `THREE_OMC_INLINE_GDN`、`PinToBigCores` 自动大核绑核、常驻 4T 异步提交池、`CpuEmbed::InitAuto` 自动寻址、`vopt6` `T=8/16` 与 `eval-batch` 170 题评测，零直接 NNRT 调用）、`CMakeLists.txt`、`run_dflash_1024_200.sh` |
+| **PyTorch 导出与一键编译脚本** | `targets/cpro/scripts/t16-fast/` | **`export_vopt6.py`**（支持 `--max-ctx 65536` 导出 `vopt7_64k` 与 2K `vopt7` 3-OMC `verify_part0/1/2`、`vopt6` `2×20L` `T=16`/`T=8`、`commit_gdn30[_t8]`、融合 `draft_w4_head`）、**`export_draft6_w8.py`**、**`export_cpu_embed.py`**（独立导出 CPU embedding 权重）、**`build_vopt6.sh`**（支持 `part0_16_64k/part1_16_64k/part2_16_64k` 与 `part0_16/1/2` 全环境变量零 Swap 构建与自动审计）、`export_prefill_t64_staged.py`、`pack_t64_zero_delta.py`、`assemble_t64_weight.c` |
+| **官方 `cann-local-lm` 板端推理客户端** | `targets/cpro/scripts/t16-fast/cann_lm_dflash/` | `dflash_cann_lm_bench.cpp`（支持 `vopt7_64k` 64K 动态 FP64 RoPE、`DFLASH_FAST_CACHE=1` 精准 ARM64 `dc civac` + `EnsureKvPagesClean()`、`verify-64k-bench` 1K–64K 基准与 bit-exact 校验、`PinToBigCores` 自动大核绑核、常驻 4T 异步提交池、`CpuEmbed::InitAuto`、`eval-batch` 170 题评测，零直接 NNRT 调用）、`CMakeLists.txt`、`run_dflash_1024_200.sh`（自动优先探测 `vopt7_64k`） |
 | **优化方法论与波形分析 Skills** | `.skills/optimize-x90-dflash/`、`.skills/x90-simulator-waveform/` | 完整记录 `vopt6` 真机优化手段、KirinX90 硬件同步红线、CAModel 波形分析脚本与蓝区实测台账 |
 
 ### 3.1 关键编译环境约定（单图 40L 16–17.3 GiB 权重）

@@ -19,6 +19,7 @@ REGISTER_TILING_DATA_CLASS(X90VerifyFlatAttention16V2, X90VerifyFlatAttention16V
 
 BEGIN_TILING_DATA_DEF(X90VerifyFlatAttentionV3TilingData)
 TILING_DATA_FIELD_DEF(uint32_t, rows);
+TILING_DATA_FIELD_DEF(uint32_t, maxPages);
 END_TILING_DATA_DEF;
 REGISTER_TILING_DATA_CLASS(X90VerifyFlatAttentionV3, X90VerifyFlatAttentionV3TilingData)
 
@@ -129,11 +130,13 @@ REGISTER_TILING_DATA_CLASS(X90VerifyGateMulQuant, X90VerifyGateMulQuantTilingDat
 
 BEGIN_TILING_DATA_DEF(X90VerifyQueryGateNormRopeTilingData)
 TILING_DATA_FIELD_DEF(uint32_t, rows);
+TILING_DATA_FIELD_DEF(uint32_t, cosRows);
 END_TILING_DATA_DEF;
 REGISTER_TILING_DATA_CLASS(X90VerifyQueryGateNormRope, X90VerifyQueryGateNormRopeTilingData)
 
 BEGIN_TILING_DATA_DEF(X90VerifyHeadNormRopeTilingData)
 TILING_DATA_FIELD_DEF(uint32_t, rows);
+TILING_DATA_FIELD_DEF(uint32_t, cosRows);
 END_TILING_DATA_DEF;
 REGISTER_TILING_DATA_CLASS(X90VerifyHeadNormRope, X90VerifyHeadNormRopeTilingData)
 

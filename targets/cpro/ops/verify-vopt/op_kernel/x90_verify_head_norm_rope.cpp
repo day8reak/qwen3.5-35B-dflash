@@ -106,7 +106,7 @@ __simd_vf__ inline void NormAndRopeAllK(
 }
 
 template<uint32_t kRows>
-__aicore__ inline void Run(GM_ADDR x, GM_ADDR gamma, GM_ADDR pos, GM_ADDR cosTbl, GM_ADDR sinTbl, GM_ADDR y) {
+__aicore__ inline void Run(GM_ADDR x, GM_ADDR gamma, GM_ADDR pos, GM_ADDR cosTbl, GM_ADDR sinTbl, GM_ADDR y, uint32_t cosRows) {
     GlobalTensor<half> xGm, gammaGm, cosGm, sinGm, yGm;
     GlobalTensor<int32_t> posGm;
     xGm.SetGlobalBuffer((__gm__ half*)x);
@@ -137,12 +137,18 @@ __aicore__ inline void Run(GM_ADDR x, GM_ADDR gamma, GM_ADDR pos, GM_ADDR cosTbl
     PipeBarrier<PIPE_V>();
     Adds(gammaF, gammaF, 1.0f, kHeadDim);
 
-    for (uint32_t m = 0; m < kRows; ++m) {
-        int32_t p = posUB.GetValue(m);
-        if (p < 0) p = 0;
-        if (p >= 2048) p = 2047;
-        DataCopy(cosBuf[m * 64], cosGm[p * 64], 64);
-        DataCopy(sinBuf[m * 64], sinGm[p * 64], 64);
+    if (cosRows == kRows) {
+        DataCopy(cosBuf, cosGm, kRows * 64u);
+        DataCopy(sinBuf, sinGm, kRows * 64u);
+    } else {
+        const int32_t maxPos = (cosRows > 0) ? static_cast<int32_t>(cosRows - 1u) : 0;
+        for (uint32_t m = 0; m < kRows; ++m) {
+            int32_t p = posUB.GetValue(m);
+            if (p < 0) p = 0;
+            if (p > maxPos) p = maxPos;
+            DataCopy(cosBuf[m * 64], cosGm[static_cast<uint64_t>(p) * 64u], 64);
+            DataCopy(sinBuf[m * 64], sinGm[static_cast<uint64_t>(p) * 64u], 64);
+        }
     }
     PipeBarrier<PIPE_ALL>();
 
@@ -165,8 +171,8 @@ extern "C" __global__ __aicore__ void x90_verify_head_norm_rope(
     (void)workspace;
     GET_TILING_DATA(t, tiling);
     if (t.rows == 8) {
-        VerifyHeadNormRope::Run<8>(x, gamma, pos, cos_tbl, sin_tbl, y);
+        VerifyHeadNormRope::Run<8>(x, gamma, pos, cos_tbl, sin_tbl, y, t.cosRows);
     } else {
-        VerifyHeadNormRope::Run<16>(x, gamma, pos, cos_tbl, sin_tbl, y);
+        VerifyHeadNormRope::Run<16>(x, gamma, pos, cos_tbl, sin_tbl, y, t.cosRows);
     }
 }

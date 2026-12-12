@@ -30,7 +30,9 @@ export DFLASH_T64_PREFIX="${DFLASH_T64_PREFIX:-t64s40}"
 export DFLASH_T64_BLOCKS="${DFLASH_T64_BLOCKS:-1}"
 
 if [ -z "${DFLASH_VERIFY_PREFIX:-}" ]; then
-  if [ -f "$MODELS_DIR/vopt7-t16_part0/t16_part0.omc" ] && [ -f "$MODELS_DIR/vopt7-t16_part1/t16_part1.omc" ] && [ -f "$MODELS_DIR/vopt7-t16_part2/t16_part2.omc" ]; then
+  if [ -f "$MODELS_DIR/vopt7_64k-t16_part0/t16_part0.omc" ] && [ -f "$MODELS_DIR/vopt7_64k-t16_part1/t16_part1.omc" ] && [ -f "$MODELS_DIR/vopt7_64k-t16_part2/t16_part2.omc" ]; then
+    DFLASH_VERIFY_PREFIX="vopt7_64k"
+  elif [ -f "$MODELS_DIR/vopt7-t16_part0/t16_part0.omc" ] && [ -f "$MODELS_DIR/vopt7-t16_part1/t16_part1.omc" ] && [ -f "$MODELS_DIR/vopt7-t16_part2/t16_part2.omc" ]; then
     DFLASH_VERIFY_PREFIX="vopt7"
   elif [ -f "$MODELS_DIR/vopt6-t8_half0/t8_half0.omc" ] || [ -f "$MODELS_DIR/vopt6-t16_half0/t16_half0.omc" ]; then
     DFLASH_VERIFY_PREFIX="vopt6"
@@ -39,7 +41,7 @@ if [ -z "${DFLASH_VERIFY_PREFIX:-}" ]; then
   fi
 fi
 
-if [ "$DFLASH_VERIFY_PREFIX" = "vopt7" ] || [ "$DFLASH_VERIFY_PREFIX" = "vopt6" ]; then
+if [ "$DFLASH_VERIFY_PREFIX" = "vopt7_64k" ] || [ "$DFLASH_VERIFY_PREFIX" = "vopt7" ] || [ "$DFLASH_VERIFY_PREFIX" = "vopt6" ]; then
   export DFLASH_DRAFT_DIR="${DFLASH_DRAFT_DIR:-draft6-fast-v5}"
   export DFLASH_DHEAD_DIR="${DFLASH_DHEAD_DIR:-vopt6-draft-w4-head}"
 else

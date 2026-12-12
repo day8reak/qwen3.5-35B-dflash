@@ -77,10 +77,14 @@
 6. **KirinX90 SRAM 真实上限与 Event 1-to-1 平衡红线**
    - 真实 `KirinX90.ini` 硬件规格：**`ub_size = 131,072 B`（128 KB，绝非 256 KB！）**、`l1_size = 1 MiB`、`l0_a = 64 KB`、`l0_b = 64 KB`、`l0_c = 128 KB`、`ai_core_cnt = 1`。
    - 循环内每个 `SetFlag` 必须与 `WaitFlag` 严格 1-to-1 平衡，严禁尾迭代多发未消费的 `SetFlag`（实锤案例：`DraftIncAttention V2` 初版每次迭代都发 `SetFlag<MTE1_MTE2>(evKV)` 导致每个 head 泄漏 1 次事件，在 Draft Prime 第 8 个 chunk 打爆 AIcore 硬件事件计数器触发 HWTS `0x200000000`；改为 `if (ti + 2 < full_tiles) SetFlag` 并去掉多余 drain wait 后彻底根治）。
-7. **官方 `cann-local-lm` 引擎与 ARM64 缓存一致性红线**
-   - **严禁调用 `SetCacheStatus(1)`**：即便首轮后仅对纯 NPU GDN 张量开启 `SetCacheStatus(1)`，在 KirinX90 `cann-local-lm` 下仍会导致内存写坏；同时默认 `cacheStatus` 本就是 `0`，**不要在高频热循环中重复调用 `SetCacheStatus(0)`**（底层 `NDKProxy::GetSymbol` 每次都走 `dlsym`）。
+7. **官方 `cann-local-lm` 引擎与 ARM64 缓存一致性机制（64K KV 零刷写核心突破）**
+   - **`SetCacheStatus(1)` 的真实硬件语义（KirinX90 真机实证）**：在 `OH_NNExecutor_RunSync` 下，对任一张输入张量设置 `SetCacheStatus(1)` 会导致 `hiaiserver` **跳过整次 `RunSync` 全部输入/输出张量的内核 `DMA_BUF_IOCTL_SYNC`**（绝非逐张量开关！）。
+     - 若只设 `SetCacheStatus(1)` 而不手动维护 CPU 缓存，CPU 写入的小输入（`ids/pos/hidden/conv_in/k_cache`）会滞留在 CPU L1/L2，且 NPU 写入的输出（`hidden/feat/proj/k_new/v_new/consumed/following`）会被 CPU 缓存旧行遮蔽，导致立即可复现的写坏/错乱。
+     - **正确用法（`DFLASH_FAST_CACHE=1`，`vopt7_64k` 默认开启）**：(a) `Load()` 时对全部 output 做一次 `dc civac + dsb sy` 清空潜在脏行；(b) 状态恢复时对 `conv/state/prev_*` 及已写 KV 页做 `CpuCivac` 后再对全部输入输出置 `SetCacheStatus(1)`；(c) 每轮前仅对 CPU 改写的控制输入（`~4.5 KB`）及 `EnsureKvPagesClean()` 新跨入的 KV 页（每 32 token 清零刷写 1 页，摊薄 `~0.001 ms/token`）做 `CpuCivac`；(d) 每轮后仅对 CPU 实际读取的输出切片（`consumed/following` 128 B、`feat` 8 平面 `count` 行、`proj` 末 4 行、`k_new/v_new` `count` 行）先 `CpuCivac` 再读；(e) **严禁 CPU 写任何 NPU output 缓冲区**，确保对 output 调用 `dc civac` 是纯失效（零写回）。
+     - **实测收益**：100% 消除 40L 64K KV（`1.25 GiB`）与 30 层 GDN 状态（`30 MiB`）的内核 `dma_buf` 刷写开销，**40L 单轮直省 `50.7–56.4 ms`**（`1K: 140.5 → 89.9 ms`，`64K: 474.3 → 420.9 ms`），40L 5 步全网 `fast_cache=1` vs `cs=0` 在 `1K` 与 `64K` 下均 **`tok_diff=0, feat_bit_diff=0/16384`** 逐位一致；在 2K `vopt7` 上亦实测 `200/200` 与 golden 逐位一致且提速至 **`34.84 tok/s`**（`avg_verify_ms=92.54 ms`）。
+   - **GDN `prev/cur` 状态必须坚持零拷贝指针轮换 (`DFLASH_STATIC_FD=0`)**：启用 `fast_cache=1` 时，`static_fd=0`（`SwapPrevCurGdnV7`）让 `k/decay/ranks` 全程留在 NPU DRAM 内零拷贝流转，CPU 零碰触，确定性 100% 稳定；`static_fd=1` 对 32 头跨步 `cur_ranks` 做 CPU `memcpy` 可能触发 ARM64 预取偶发分叉，默认关闭。
    - **严禁在 `perfMode = EXTREME_HIGH` 下同时设 `bandMode = HIGH`**：会导致 NPU/DDR 降频至一半（Prefill `3.37s → 6.56s`），必须保持 `perfMode = EXTREME_HIGH, bandMode = UNSET`。
-   - **GDN `prev/cur` 状态坚持零拷贝指针轮换 (`static_fd = 0`)**：若改为 CPU `memcpy` 读 NPU 输出 `cur_{k,decay,ranks}`（`static_fd = 1`），既多出 2.4 MB CPU 带宽开销，又可能因 ARM64 非一致 DMA 缓存未失效而引入偶发 1-ULP 轨迹分叉。
+   - **已验证淘汰的 64K 缓存方案（勿重复踩坑）**：(a) `CreateKVCacheBuffer` 静态图下 `Run()` 直接返回 `st=1` 不支持；(b) KV 作为 graph output 原地别名（`FlatAttnV4`）虽 bit-exact，但 `RunSync` 仍对 `1.25 GiB` output 付 `+63 ms/40L` 失效开销；(c) 仅对 `k_prefix` 置 `cs=1` 而不刷其他 I/O（Split-Tier 未加 `dc civac`）会因 `cs=1` 的整调用语义导致 `hidden` 读到旧值。
    - **交付包与复现脚本便携红线**：未来打包独立交付包必须内置 `models/embed/qwen3_5_moe_embdedding_{weight,scale}.bin`（可通过 `export_cpu_embed.py` 从 HF safetensors 或 packed 权重直接导出），并由 `CpuEmbed::InitAuto()` 自动从 `<board_root>/embed/` 与 `../embed/` 解析，禁止依赖宿主机私有路径或板端预置全局权重目录。
 
 ---
@@ -93,12 +97,27 @@
 | Phase-1 | **W8A8 Draft (`v5`) + 融合 DHead** + `vopt5d` 40L + `2×commit_gdn20` | **28.64 ms** (23.64+5.05) | 155.51 ms (135.0+20.4) | **1,369.7 ms** | 4.146 | **22.56 tok/s** | **19.53 tok/s** | 已实测 |
 | vopt6 T=16 (`2×20L`) | W8A8 Draft (`v5`) + 融合 DHead + `vopt6` `2×20L` + `commit_gdn30` | **30.08 ms** (24.76+5.35) | **125.22 ms** (106.59+18.49) | **1,202.9 ms** | 4.234 | **27.34 tok/s**（峰值 **27.69**） | **23.46 tok/s**（峰值 **23.78**） | 已验收（3 轮 200/200 + 170 题 **98.29 分 / 35.85 tok/s**） |
 | vopt6 T=8 Early-Stop (`2×20L`) | 同上 + 无损 `T=8` Early-Stop 多窗 + `commit_gdn30_t8`（与 `T=16` 权重 SHA-256 完全一致，软链 0 增量） | **30.08 ms** (24.76+5.34) | **116.09 ms**（最快 **114.98**；单窗 `100.8 ms`，`1.14` 窗/轮） | **1,225.0 ms** | 3.980 | **27.31 tok/s**（峰值 **27.60**；同接受率折算 **29.28**） | **23.38 tok/s**（峰值 **23.59**） | 已实测（3 轮 200/200 确定） |
-| **vopt7 T=16 (`3-OMC 12L+16L+12L`, 零独立 Commit + 大核绑核)** | **W8A8 Draft V2 (`draft6-fast-v5`) + 融合 DHead + `vopt7` `12L+16L+12L` 内联 GDN (`X90Chunk16ReplayAndPredictRanks`) + `PinToBigCores` + 常驻 4T 异步池** | **20.50 ms** (`20.33–21.06`, core `15.4` + head `5.1`) | **107.23 ms** (`104.80–108.64`, 零独立 commit OMC, 后台 CPU `0.10 ms`) | **882.4 ms**（最快 **783.1 ms**） | 3.980–4.146 | **30.95–31.59 tok/s**（默认 3 轮 **30.83 / 32.53 / 30.95**；`sf0` 3 轮 **31.69 / 31.02 / 31.59**） | **27.50–28.43 tok/s** | **正式破 30 验收通过**（`sf0` 3 轮 `200/200` 逐位一致；**170 题 99.29 分 / 8 场景满分 / 41.45 tok/s**，编程 **71.59 tok/s**） |
+| **vopt7 T=16 (`3-OMC 12L+16L+12L`, 2K)** | W8A8 Draft V2 (`draft6-fast-v5`) + 融合 DHead + `vopt7` `12L+16L+12L` 内联 GDN + `PinToBigCores` + 常驻 4T 异步池（`cs=0`；开 `fast_cache=1` 可达 **34.84 tok/s** / **92.54 ms** 且 200/200 golden 一致） | **20.50 ms** (`20.33–21.06`) | **107.23 ms** (`cs=0`) / **92.54 ms** (`fast_cache=1`) | **882.4 ms** | 3.980–4.146 | **30.83–32.53 tok/s** (`cs=0`) / **34.84 tok/s** (`fc=1`) | **27.50–28.43** (`cs=0`) / **30.20 tok/s** (`fc=1`) | 已验收（200/200 golden + 170 题 **99.29 分 / 41.45 tok/s**） |
+| **vopt7_64k T=16 (`3-OMC`, 64K 上下文 + `FastCache`)** | **64K 2,048 页 `X90VerifyFlatAttentionV3`（单遍 16 页 L1 superblock + UB 在线因果掩码）+ 动态 FP64 RoPE `[16,64]` + `DFLASH_FAST_CACHE=1` (`SetCacheStatus(1)` + 精准 `dc civac` + `EnsureKvPagesClean`) + `static_fd=0`** | **21.14–21.75 ms** (core `16.1–16.6` + head `5.1`) | **98.58–99.76 ms**（对比 `fc=0` `150.2–155.5 ms` 直省 **~52–56 ms**；后台 `0.10 ms`） | **868.3–883.2 ms** | 4.234–4.523 | **35.23–37.47 tok/s**（3 轮 **37.47 / 35.46 / 35.23**；`fc=0` `24.20–24.98`） | **30.53–32.12 tok/s**（含 Prime 首次破 30！） | **正式 64K 验收通过**（1K–64K 全通过；40L `1K`/`64K` `fc=1` vs `fc=0` **0 bit-diff**） |
 
-### 实测关键结论：`vopt7` 破 `30+ tok/s` 总结与剩余压榨空间
-1. **`vopt7` 核心突破**：通过 `DraftIncAttention V2`（`-9.5 ms`）+ 内联 GDN `X90Chunk16ReplayAndPredictRanks` 消除独立 `commit_gdn30`（`-18.5 ms`）+ `3-OMC` 零 Swap 构建 + 内置大核绑核 `PinToBigCores` 与常驻 4 线程提交池（`-23 ms`），在官方未修改 `cann-local-lm` 上实现 `1024→200` 稳定 **`30.83–32.53 tok/s`**（中位数 `31.59 tok/s`），`170` 题全量 **`99.29 / 100.0`**（`170/170` EOS、8/9 场景 `100.00`）与 **`41.45 tok/s`** 综合发射速度（数学 `57.70 tok/s`、编程专项 `66.79 tok/s`、编程 `71.59 tok/s`、单题峰值 `90.43 tok/s`）。
-2. **`T=8` vs `T=16` 场景分界线**：短问答/低接受率（`P(accept≥8)<20%`）场景 `T=8` 可省 `9–16 ms/轮`，数学/编程等高接受率场景默认推荐 `T=16` 单发。
-3. **后续可继续向 `35+ tok/s` 压榨的明确路线**：
-   - 将 `draft_w4_head`（带 `run_head` 开关）融合进 `draft6_inc.omc`（再省 `~2.5 ms/轮` 且消除 1 张 OMC）；
-   - `X90VerifyFlatAttentionV3` 合并 `qHalf=0/1` 减少一半 KV Cache 读取（`-1.5 ~ -2.0 ms/轮`）；
-   - Draft 6L 探索 W4A8 量化（权重 `369 MB → ~185 MB`，需同步验证接受率）与 `M=64` Draft Prime 专图（进一步缩短含 Prime 时延）。
+### 64K 上下文多长度扩展实测（40L `vopt7_64k` · `verify-64k-bench`, `cann-local-lm`, `setmode 600`）
+
+- 40L 64K Verify 装载：`load_ms = 5,804.9 ms`，`2,048` 页连续 KV 占用 `1.25 GiB`（`10 × 2 × 64 MiB`），全量 3-OMC 装载后板上 `MemAvailable` 仍余 **`5.92 GiB`**（`24.54 → 5.92 GiB`）。
+- 覆盖至 **`pos = 65,535`（第 `2,047` 页）**，全部上下文 `bad_f16 = 0`，`40L 5-step` `fast_cache=1` vs `cs=0` 在 `1K` 与 `64K` 均 **`tok_diff = 0, feat_bit_diff = 0/16384`**：
+
+| 上下文长度 (`ctx`) | 末尾位置 (`end_pos`) | 40L 稳态单轮 (`steady_ms`) | `part0 (12L)` | `part1 (16L)` | `part2 (12L+head)` | 相对 `cs=0` 节省 (`VERIFY_64K_PARITY`) | `bad_f16` |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| **1,024** | 1,023 | **88.77 ms** | 26.89 ms | 30.22 ms | 30.52 ms | **-50.66 ms** (`140.54 → 89.88 ms`, 0 bit-diff) | 0 |
+| **4,096** | 4,095 | **102.00 ms** | 30.63 ms | 35.75 ms | 34.28 ms | — | 0 |
+| **8,192** | 8,191 | **122.72 ms** | 37.37 ms | 43.65 ms | 40.39 ms | — | 0 |
+| **16,384** | 16,383 | **164.90 ms** | 49.72 ms | 60.76 ms | 53.01 ms | — | 0 |
+| **32,768** | 32,767 | **251.11 ms** | 76.12 ms | 94.68 ms | 78.85 ms | — | 0 |
+| **65,536** | **65,535** | **419.52 ms** | 125.86 ms | 162.29 ms | 129.97 ms | **-53.31 ms** (`474.25 → 420.94 ms`, 0 bit-diff) | 0 |
+
+### 实测关键结论：`vopt7_64k`（64K + `35+ tok/s`）总结与后续方向
+1. **`vopt7_64k` 核心突破**：
+   - **算子层（支持最高 128K / 4,096 页）**：`X90VerifyQueryGateNormRope` / `X90VerifyHeadNormRope` 新增逐行动态 RoPE `[M,64]` 模式（主机 FP64 计算、无长度上限，CAModel 64K `cos=1.0000000`）；`X90VerifyFlatAttentionV3` 升级单遍 16 页 L1 KV superblock（`744 KB` L1，KV DRAM 流量减半）+ UB 在线因果掩码（`127.25 KB` UB，彻底消除 2 MiB 64K mask 搬运，CAModel 64K `cos≥0.9999992`）。
+   - **运行时层（`DFLASH_FAST_CACHE=1`）**：利用 `SetCacheStatus(1)` + 精准 ARM64 `dc civac` + `EnsureKvPagesClean()`，把 64K `1.25 GiB` KV 与 `30 MiB` GDN 状态的驱动同步开销从 `~52–56 ms` 压至 `0 ms`，使 64K Verify 在 `1024→200` 上非但零退化，反而比原 2K `vopt7`（`cs=0` `30.8–32.5 tok/s`）进一步跃升至 **`35.23–37.47 tok/s`**（含 Draft Prime 达 **`30.53–32.12 tok/s`**），且 3-OMC 严格串行编译全程零 swap（11.5 分钟出齐 3 份）。
+2. **后续演进方向**：
+   - 将 40L T64 Prefill 与 6L Draft 同步扩展至 64K 上下文（复用同一套动态 FP64 RoPE + 2,048 页 KV 布局与 `DFLASH_FAST_CACHE=1`），实现 Prefill + Draft + Verify 全链路 64K 端到端推理；
+   - 将 `draft_w4_head` 融合进 `draft6_inc.omc`（再省 `~2.5 ms/轮` 且减少 1 张 OMC）。
